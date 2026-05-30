@@ -80,7 +80,7 @@
     <div class="calendars-container">
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
         <h3 class="calendar-section-title">工作日设置</h3>
-        <p class="calendar-section-hint">点击日期切换工作日状态（绿色=工作日，灰色=非工作日，红色=已排除）</p>
+        <p class="calendar-section-hint">点击日期循环切换：工作日（绿）→ 非工作日（灰）→ 已排除（红）</p>
         <CalendarView
           :year="activeMonthYear"
           :month="activeMonthMonth"
@@ -94,7 +94,7 @@
 
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
         <h3 class="calendar-section-title">打卡记录设置</h3>
-        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色深浅=值班时长热力图）</p>
+        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）</p>
         <CalendarView
           :year="activeMonthYear"
           :month="activeMonthMonth"
@@ -165,6 +165,7 @@ import CalendarView from './CalendarView.vue'
 import RuleSettings from './RuleSettings.vue'
 import { getWeeksInMonth } from '../utils/weekUtils.js'
 import { getDutyRules } from '../utils/dutyRules.js'
+import { getWorkdayState, getNextWorkdayState, applyWorkdayState } from '../utils/workdayCalculator.js'
 
 const props = defineProps({
   statistics: Object,
@@ -344,39 +345,11 @@ const removeCustomClockRecord = (date) => {
   emit('update-custom-config', updated)
 }
 
-// 处理工作日日历点击
+// 处理工作日日历点击：工作日 → 非工作日 → 已排除 → 工作日
 const handleWorkdayDateClick = ({ date }) => {
-  const customWorkdays = props.customConfig?.customWorkdays || []
-  const excludedWorkdays = props.customConfig?.excludedWorkdays || []
-  
-  let updated = { ...props.customConfig }
-  
-  if (customWorkdays.includes(date)) {
-    // 如果已在自定义工作日中，移除
-    updated.customWorkdays = customWorkdays.filter(d => d !== date)
-  } else if (excludedWorkdays.includes(date)) {
-    // 如果已在排除列表中，移除（恢复默认）
-    updated.excludedWorkdays = excludedWorkdays.filter(d => d !== date)
-  } else {
-    // 判断默认是否是工作日
-    const dateObj = new Date(date + 'T00:00:00')
-    const dayOfWeek = dateObj.getDay()
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
-    
-    // 需要导入isHoliday来判断
-    // 这里简化处理：如果是周末，添加到自定义工作日；否则添加到排除列表
-    if (isWeekend) {
-      // 周末，添加到自定义工作日（调休）
-      updated.customWorkdays = [...customWorkdays.filter(d => d !== date), date]
-      updated.excludedWorkdays = excludedWorkdays.filter(d => d !== date) // 互斥
-    } else {
-      // 工作日，添加到排除列表
-      updated.excludedWorkdays = [...excludedWorkdays.filter(d => d !== date), date]
-      updated.customWorkdays = customWorkdays.filter(d => d !== date) // 互斥
-    }
-  }
-  
-  emit('update-custom-config', updated)
+  const currentState = getWorkdayState(date, props.customConfig)
+  const nextState = getNextWorkdayState(currentState)
+  emit('update-custom-config', applyWorkdayState(date, nextState, props.customConfig))
 }
 
 // 处理打卡记录日历点击

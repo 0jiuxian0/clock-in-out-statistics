@@ -91,6 +91,8 @@ const customConfig = ref({
   customWorkdays: [],
   // 排除的工作日（从工作日中排除）
   excludedWorkdays: [],
+  // 强制设为非工作日（如调休后的工作日设为休息）
+  customNonWorkdays: [],
   // 打卡记录自定义：排除的打卡记录日期
   excludedClockRecords: [],
   // 新增的打卡记录：{ date: '2025-12-01', time: '20:30' }
@@ -142,6 +144,7 @@ onMounted(() => {
       customConfig.value = {
         customWorkdays: parsed.customWorkdays || [],
         excludedWorkdays: parsed.excludedWorkdays || [],
+        customNonWorkdays: parsed.customNonWorkdays || [],
         excludedClockRecords: parsed.excludedClockRecords || [],
         customClockRecords: migrateCustomClockRecords(parsed.customClockRecords || []),
         dutyWeekStarts: parsed.dutyWeekStarts || [],
@@ -153,6 +156,7 @@ onMounted(() => {
       customConfig.value = {
         customWorkdays: [],
         excludedWorkdays: [],
+        customNonWorkdays: [],
         excludedClockRecords: [],
         customClockRecords: [],
         dutyWeekStarts: [],
@@ -529,6 +533,7 @@ const clearCache = () => {
     customConfig.value = {
       customWorkdays: [],
       excludedWorkdays: [],
+      customNonWorkdays: [],
       excludedClockRecords: [],
       customClockRecords: [],
       dutyWeekStarts: [],

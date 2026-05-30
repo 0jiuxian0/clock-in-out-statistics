@@ -14,11 +14,16 @@ export function getWorkdaysInMonth(year, month, customConfig = {}) {
   
   const customWorkdays = customConfig.customWorkdays || []
   const excludedWorkdays = customConfig.excludedWorkdays || []
+  const customNonWorkdays = customConfig.customNonWorkdays || []
   
   for (let day = 1; day <= lastDay.getDate(); day++) {
     const date = new Date(year, month - 1, day)
     const dayOfWeek = date.getDay()
     const dateStr = formatDate(date)
+
+    if (customNonWorkdays.includes(dateStr)) {
+      continue
+    }
     
     // 检查是否是用户自定义的工作日（如调休的周六日）
     if (customWorkdays.includes(dateStr)) {
@@ -39,6 +44,85 @@ export function getWorkdaysInMonth(year, month, customConfig = {}) {
   }
   
   return workdays
+}
+
+/**
+ * 判断是否为默认工作日（周一至周五且非法定节假日）
+ * @param {Date} date
+ * @returns {boolean}
+ */
+export function isDefaultWorkday(date) {
+  const dayOfWeek = date.getDay()
+  if (dayOfWeek === 0 || dayOfWeek === 6) {
+    return false
+  }
+  return !isHoliday(date, [])
+}
+
+const WORKDAY_STATE_CYCLE = ['workday', 'non-workday', 'excluded']
+
+/**
+ * 获取日期当前工作日状态
+ * @param {string} dateStr - YYYY-MM-DD
+ * @param {Object} customConfig
+ * @returns {'workday'|'non-workday'|'excluded'}
+ */
+export function getWorkdayState(dateStr, customConfig = {}) {
+  const customWorkdays = customConfig.customWorkdays || []
+  const excludedWorkdays = customConfig.excludedWorkdays || []
+  const customNonWorkdays = customConfig.customNonWorkdays || []
+
+  if (excludedWorkdays.includes(dateStr)) {
+    return 'excluded'
+  }
+  if (customWorkdays.includes(dateStr)) {
+    return 'workday'
+  }
+  if (customNonWorkdays.includes(dateStr)) {
+    return 'non-workday'
+  }
+
+  const date = parseDate(dateStr)
+  if (!date) {
+    return 'non-workday'
+  }
+  return isDefaultWorkday(date) ? 'workday' : 'non-workday'
+}
+
+/**
+ * 获取下一个工作日状态（循环）
+ */
+export function getNextWorkdayState(currentState) {
+  const index = WORKDAY_STATE_CYCLE.indexOf(currentState)
+  const safeIndex = index === -1 ? 0 : index
+  return WORKDAY_STATE_CYCLE[(safeIndex + 1) % WORKDAY_STATE_CYCLE.length]
+}
+
+/**
+ * 应用指定工作日状态，返回更新后的 customConfig 字段
+ */
+export function applyWorkdayState(dateStr, state, customConfig = {}) {
+  const date = parseDate(dateStr)
+  const defaultWorkday = date ? isDefaultWorkday(date) : false
+
+  const customWorkdays = (customConfig.customWorkdays || []).filter((d) => d !== dateStr)
+  const excludedWorkdays = (customConfig.excludedWorkdays || []).filter((d) => d !== dateStr)
+  const customNonWorkdays = (customConfig.customNonWorkdays || []).filter((d) => d !== dateStr)
+
+  if (state === 'workday' && !defaultWorkday) {
+    customWorkdays.push(dateStr)
+  } else if (state === 'non-workday' && defaultWorkday) {
+    customNonWorkdays.push(dateStr)
+  } else if (state === 'excluded') {
+    excludedWorkdays.push(dateStr)
+  }
+
+  return {
+    ...customConfig,
+    customWorkdays,
+    excludedWorkdays,
+    customNonWorkdays
+  }
 }
 
 /**

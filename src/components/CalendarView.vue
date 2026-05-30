@@ -35,7 +35,7 @@
 import { ref, computed, watch } from 'vue'
 import { formatDate } from '../utils/holidays.js'
 import { isHoliday } from '../utils/holidays.js'
-import { getWorkdaysInMonth } from '../utils/workdayCalculator.js'
+import { getWorkdaysInMonth, getWorkdayState, getNextWorkdayState } from '../utils/workdayCalculator.js'
 import { calculateHoursForDate } from '../utils/overtimeCalculator.js'
 import { isDutyWeek } from '../utils/weekUtils.js'
 import { isWorkday } from '../utils/workdayCalculator.js'
@@ -118,17 +118,17 @@ const getDayClass = (day) => {
   }
   
   if (props.mode === 'workday') {
-    // 工作日日历
     const customWorkdays = props.customConfig?.customWorkdays || []
-    const excludedWorkdays = props.customConfig?.excludedWorkdays || []
-    const isDefaultWorkday = isDefaultWorkdayCheck(day)
-    
-    if (customWorkdays.includes(dateStr)) {
-      classes.push('custom-workday')
-    } else if (excludedWorkdays.includes(dateStr)) {
+    const state = getWorkdayState(dateStr, props.customConfig || {})
+
+    if (state === 'excluded') {
       classes.push('excluded-workday')
-    } else if (isDefaultWorkday) {
-      classes.push('default-workday')
+    } else if (state === 'workday') {
+      if (customWorkdays.includes(dateStr)) {
+        classes.push('custom-workday')
+      } else {
+        classes.push('default-workday')
+      }
     } else {
       classes.push('default-non-workday')
     }
@@ -140,6 +140,10 @@ const getDayClass = (day) => {
 
     if (isDutyWeekDay(day)) {
       classes.push('duty-week-day')
+    }
+
+    if (getWorkdayState(dateStr, props.customConfig || {}) === 'excluded') {
+      classes.push('workday-excluded-from-stats')
     }
 
     if (excludedClockRecords.includes(dateStr)) {
@@ -191,22 +195,22 @@ const getDayTooltip = (day) => {
   const dateStr = formatDate(day)
   
   if (props.mode === 'workday') {
-    const customWorkdays = props.customConfig?.customWorkdays || []
-    const excludedWorkdays = props.customConfig?.excludedWorkdays || []
-    
-    if (customWorkdays.includes(dateStr)) {
-      return '点击取消：从工作日中移除'
-    } else if (excludedWorkdays.includes(dateStr)) {
-      return '点击取消：恢复为默认工作日'
-    } else if (isDefaultWorkdayCheck(day)) {
-      return '点击排除：从工作日中排除'
-    } else {
-      return '点击添加：设为工作日（调休）'
+    const state = getWorkdayState(dateStr, props.customConfig || {})
+    const nextState = getNextWorkdayState(state)
+    const stateLabels = {
+      workday: '工作日',
+      'non-workday': '非工作日',
+      excluded: '已排除'
     }
+    return `当前：${stateLabels[state]}，点击切换为${stateLabels[nextState]}`
   } else {
     const excludedClockRecords = props.customConfig?.excludedClockRecords || []
     const customClockRecords = props.customConfig?.customClockRecords || []
-    
+
+    if (getWorkdayState(dateStr, props.customConfig || {}) === 'excluded') {
+      return '该日已在工作日设置中标记为已排除，打卡记录不计入值班时长'
+    }
+
     if (excludedClockRecords.includes(dateStr)) {
       return '点击恢复：使用原始打卡记录'
     }
@@ -678,6 +682,14 @@ const getDayStyle = (day) => {
 
 .calendar-view.dark .calendar-day.duty-week-day {
   box-shadow: inset 0 0 0 2px #ffb74d;
+}
+
+.calendar-day.workday-excluded-from-stats {
+  box-shadow: inset 0 0 0 2px #f44336;
+}
+
+.calendar-view.dark .calendar-day.workday-excluded-from-stats {
+  box-shadow: inset 0 0 0 2px #e57373;
 }
 
 /* 自定义记录指示器（右上角图标） */

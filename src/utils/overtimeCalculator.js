@@ -1,7 +1,7 @@
 import { parseDate } from './workdayCalculator.js'
 import { formatDate } from './holidays.js'
 import { isDutyWeek } from './weekUtils.js'
-import { isWorkday } from './workdayCalculator.js'
+import { isWorkday, getWorkdayState } from './workdayCalculator.js'
 import { getDutyRules, parseRuleTime } from './dutyRules.js'
 
 /**
@@ -105,6 +105,10 @@ export function calculateNonWorkdayHours(clockIn, clockOut, rules) {
  * 统一计算某日值班时长
  */
 export function calculateHoursForDate({ dateStr, clockIn, clockOut }, customConfig = {}) {
+  if (getWorkdayState(dateStr, customConfig) === 'excluded') {
+    return 0
+  }
+
   const rules = getDutyRules(customConfig)
   const clockOutTime = clockOut || ''
   const clockInTime = clockIn || ''
