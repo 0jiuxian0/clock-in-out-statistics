@@ -12,7 +12,7 @@
       </div>
       <div class="subsidy-details">
         <div class="detail-item">
-          <span class="detail-label">累计加班时长：</span>
+          <span class="detail-label">累计值班时长：</span>
           <span class="detail-value">{{ subsidy.totalHours.toFixed(1) }} 小时</span>
         </div>
         <div class="detail-item">
@@ -20,7 +20,7 @@
           <span class="detail-value">{{ subsidy.message }}</span>
         </div>
         <div v-if="!subsidy.eligible" class="warning-message">
-          ⚠️ 还需加班 {{ (22 - subsidy.totalHours).toFixed(1) }} 小时才能达到补贴门槛
+          ⚠️ 还需值班 {{ (22 - subsidy.totalHours).toFixed(1) }} 小时才能达到补贴门槛
         </div>
       </div>
     </div>

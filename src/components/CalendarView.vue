@@ -22,6 +22,7 @@
       >
         <span class="day-number">{{ day ? day.getDate() : '' }}</span>
         <span v-if="day && isCustomRecord(day)" class="custom-indicator" :class="{ 'dark': isDarkMode }">⭐</span>
+        <span v-if="day && isDutyWeekDay(day)" class="duty-indicator" :class="{ 'dark': isDarkMode }">值</span>
         <span v-if="day && getDayBadge(day)" class="day-badge" :class="getDayBadgeClass(day)">
           {{ getDayBadge(day) }}
         </span>
@@ -35,6 +36,8 @@ import { ref, computed, watch } from 'vue'
 import { formatDate } from '../utils/holidays.js'
 import { isHoliday } from '../utils/holidays.js'
 import { getWorkdaysInMonth } from '../utils/workdayCalculator.js'
+import { calculateOvertimeHours } from '../utils/overtimeCalculator.js'
+import { isDutyWeek } from '../utils/weekUtils.js'
 
 const props = defineProps({
   year: Number,
@@ -133,7 +136,11 @@ const getDayClass = (day) => {
     const excludedClockRecords = props.customConfig?.excludedClockRecords || []
     const customClockRecords = props.customConfig?.customClockRecords || []
     const hasOriginalRecord = hasOriginalClockRecord(day)
-    
+
+    if (isDutyWeekDay(day)) {
+      classes.push('duty-week-day')
+    }
+
     if (excludedClockRecords.includes(dateStr)) {
       classes.push('excluded-clock')
     } else if (customClockRecords.some(r => r.date === dateStr)) {
@@ -312,51 +319,40 @@ const isCustomRecord = (day) => {
   return customClockRecords.some(r => r.date === dateStr)
 }
 
-// 解析时间字符串为小时数（用于自定义记录）
-const parseTime = (timeStr) => {
-  if (!timeStr) return null
-  const parts = timeStr.split(':')
-  if (parts.length >= 2) {
-    const hours = parseInt(parts[0])
-    const minutes = parseInt(parts[1])
-    return hours + minutes / 60
-  }
-  return null
+// 判断是否是值班周内的日期
+const isDutyWeekDay = (day) => {
+  if (!day || props.mode !== 'clock') return false
+  const dateStr = formatDate(day)
+  return isDutyWeek(dateStr, props.customConfig?.dutyWeekStarts || [])
 }
 
-// 获取日期的加班时长
+// 获取日期的值班时长
 const getOvertimeHours = (day) => {
   if (!day || props.mode !== 'clock') return 0
-  
+
   const dateStr = formatDate(day)
   const excludedClockRecords = props.customConfig?.excludedClockRecords || []
-  
-  // 如果已排除，返回0
+  const dutyWeekStarts = props.customConfig?.dutyWeekStarts || []
+  const isDutyWeekFlag = isDutyWeek(dateStr, dutyWeekStarts)
+
   if (excludedClockRecords.includes(dateStr)) {
     return 0
   }
-  
-  // 优先查找自定义记录
+
   const customClockRecords = props.customConfig?.customClockRecords || []
   const customRecord = customClockRecords.find(r => r.date === dateStr)
   if (customRecord) {
-    // 如果有自定义记录但没有时间，返回0
     if (!customRecord.time) return 0
-    // 计算自定义记录的加班时长
-    const time = parseTime(customRecord.time)
-    if (time === null || time < 19) return 0
-    const overtimeHours = time - 19.0
-    return Math.floor(overtimeHours * 2) / 2 // 向下取整到半小时
+    return calculateOvertimeHours(customRecord.time, { isDutyWeek: isDutyWeekFlag })
   }
-  
-  // 查找原始记录
+
   if (props.processedRecords) {
     const record = props.processedRecords.find(r => r.date === dateStr && !r.isCustom)
-    if (record && record.overtimeHours) {
-      return record.overtimeHours
+    if (record) {
+      return record.overtimeHours || 0
     }
   }
-  
+
   return 0
 }
 
@@ -650,6 +646,14 @@ const getDayStyle = (day) => {
   border-color: #fdd835;
 }
 
+.calendar-day.duty-week-day {
+  box-shadow: inset 0 0 0 2px #ff9800;
+}
+
+.calendar-view.dark .calendar-day.duty-week-day {
+  box-shadow: inset 0 0 0 2px #ffb74d;
+}
+
 /* 自定义记录指示器（右上角图标） */
 .custom-indicator {
   position: absolute;
@@ -663,6 +667,21 @@ const getDayStyle = (day) => {
 
 .calendar-view.dark .custom-indicator {
   color: #fdd835;
+}
+
+.duty-indicator {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  font-size: 0.65rem;
+  line-height: 1;
+  color: #ff9800;
+  font-weight: bold;
+  z-index: 2;
+}
+
+.calendar-view.dark .duty-indicator {
+  color: #ffb74d;
 }
 
 @media (max-width: 768px) {

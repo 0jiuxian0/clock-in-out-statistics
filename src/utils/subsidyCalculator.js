@@ -17,16 +17,16 @@ export function calculateSubsidy(totalHours) {
   let rate = 0
   let subsidyAmount = 0
   
-  if (totalHours >= 22 && totalHours < 44) {
+  if (totalHours >= 22 && totalHours < 32) {
     rate = 15
     subsidyAmount = totalHours * rate
-  } else if (totalHours >= 44 && totalHours < 66) {
+  } else if (totalHours >= 32 && totalHours < 42) {
     rate = 20
     subsidyAmount = totalHours * rate
-  } else if (totalHours >= 66 && totalHours < 90) {
+  } else if (totalHours >= 42 && totalHours < 60) {
     rate = 23
     subsidyAmount = totalHours * rate
-  } else if (totalHours >= 90) {
+  } else if (totalHours >= 60) {
     rate = 25
     subsidyAmount = totalHours * rate
     // 封顶2500元
@@ -51,10 +51,10 @@ export function calculateSubsidy(totalHours) {
 export function getSubsidyTiers() {
   return [
     { min: 0, max: 22, rate: 0, label: '未达到补贴门槛' },
-    { min: 22, max: 44, rate: 15, label: '15元/小时' },
-    { min: 44, max: 66, rate: 20, label: '20元/小时' },
-    { min: 66, max: 90, rate: 23, label: '23元/小时' },
-    { min: 90, max: Infinity, rate: 25, label: '25元/小时（封顶2500元）' }
+    { min: 22, max: 32, rate: 15, label: '15元/小时' },
+    { min: 32, max: 42, rate: 20, label: '20元/小时' },
+    { min: 42, max: 60, rate: 23, label: '23元/小时' },
+    { min: 60, max: Infinity, rate: 25, label: '25元/小时（封顶2500元）' }
   ]
 }
 

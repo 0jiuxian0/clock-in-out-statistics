@@ -1,5 +1,10 @@
 import { parseDate } from './workdayCalculator.js'
 import { formatDate } from './holidays.js'
+import { isDutyWeek } from './weekUtils.js'
+
+const OVERTIME_START = 19.0
+const THRESHOLD_NORMAL = 21.0
+const THRESHOLD_DUTY_WEEK = 20.0
 
 /**
  * 解析时间字符串为小时数
@@ -23,37 +28,38 @@ function parseTime(timeStr) {
 }
 
 /**
- * 计算加班时长（以半小时为单位）
+ * 计算值班/加班时长（以半小时为单位）
  * @param {string} clockTime - 下班打卡时间，如 "20:09"
- * @returns {number} 加班时长（小时），如 1.5 表示 1.5小时
+ * @param {Object} options
+ * @param {boolean} options.isDutyWeek - 是否为售后值班周
+ * @returns {number} 值班时长（小时），如 1.5 表示 1.5小时
  */
-export function calculateOvertimeHours(clockTime) {
+export function calculateOvertimeHours(clockTime, { isDutyWeek: isDutyWeekFlag = false } = {}) {
   if (!clockTime) {
     return 0
   }
-  
+
   const time = parseTime(clockTime)
   if (time === null) {
     return 0
   }
-  
-  // 加班时间自19:00起算
-  const overtimeStart = 19.0
-  
-  if (time < overtimeStart) {
+
+  const threshold = isDutyWeekFlag ? THRESHOLD_DUTY_WEEK : THRESHOLD_NORMAL
+  if (time < threshold) {
     return 0
   }
-  
-  // 计算加班时长（小时）
-  const overtimeHours = time - overtimeStart
-  const roundedHours = Math.floor(overtimeHours * 2) / 2
-  
-  // 以半小时为单位向下取整
-  // 例如：19:00-20:05 = 1.083小时 -> 1.0小时
-  //      19:00-20:30 = 1.5小时 -> 1.5小时
-  //      19:00-20:35 = 1.583小时 -> 1.5小时
-  //      19:00-21:00 = 2.0小时 -> 2.0小时
-  return roundedHours
+
+  const overtimeHours = time - OVERTIME_START
+  return Math.floor(overtimeHours * 2) / 2
+}
+
+function calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts) {
+  if (!clockTime) {
+    return 0
+  }
+  return calculateOvertimeHours(clockTime, {
+    isDutyWeek: isDutyWeek(dateStr, dutyWeekStarts)
+  })
 }
 
 /**
@@ -69,6 +75,7 @@ export function processClockRecords(records, customConfig = {}) {
   
   const excludedClockRecords = customConfig.excludedClockRecords || []
   const customClockRecords = customConfig.customClockRecords || []
+  const dutyWeekStarts = customConfig.dutyWeekStarts || []
   
   // 按日期分组，同一天取最晚的下班记录
   const dateMap = new Map()
@@ -80,7 +87,7 @@ export function processClockRecords(records, customConfig = {}) {
     const dateStr = customRecord.date
     if (dateStr) {
       const clockTime = customRecord.time || ''
-      const overtimeHours = clockTime ? calculateOvertimeHours(clockTime) : 0
+      const overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
       dateMap.set(dateStr, {
         date: dateStr,
         originalDate: dateStr,
@@ -124,7 +131,7 @@ export function processClockRecords(records, customConfig = {}) {
     
     // 如果clockTime为空，仍然记录，但加班时长为0
     if (!dateMap.has(dateStr)) {
-      const overtimeHours = clockTime ? calculateOvertimeHours(clockTime) : 0
+      const overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
       const newRecord = {
         date: dateStr,
         originalDate: record.date,
@@ -153,12 +160,12 @@ export function processClockRecords(records, customConfig = {}) {
       if (currentTime && existingTime && currentTime > existingTime) {
         console.log(`🔄 [记录处理] 更新日期 ${dateStr} 的记录，新时间更晚: ${clockTime} > ${existing.clockTime}`)
         existing.clockTime = clockTime
-        existing.overtimeHours = calculateOvertimeHours(clockTime)
+        existing.overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
       } else if (currentTime && !existingTime) {
         // 如果现有记录没有时间，新记录有时间，使用新记录
         console.log(`🔄 [记录处理] 更新日期 ${dateStr} 的记录，使用新时间: ${clockTime}`)
         existing.clockTime = clockTime
-        existing.overtimeHours = calculateOvertimeHours(clockTime)
+        existing.overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
       }
     }
   })

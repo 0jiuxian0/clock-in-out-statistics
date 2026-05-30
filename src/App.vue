@@ -92,7 +92,9 @@ const customConfig = ref({
   // 打卡记录自定义：排除的打卡记录日期
   excludedClockRecords: [],
   // 新增的打卡记录：{ date: '2025-12-01', time: '20:30' }
-  customClockRecords: []
+  customClockRecords: [],
+  // 值班周：各周周一日期，如 '2026-04-07'
+  dutyWeekStarts: []
 })
 
 // 当前月份的统计数据
@@ -127,7 +129,8 @@ onMounted(() => {
         customWorkdays: parsed.customWorkdays || [],
         excludedWorkdays: parsed.excludedWorkdays || [],
         excludedClockRecords: parsed.excludedClockRecords || [],
-        customClockRecords: parsed.customClockRecords || []
+        customClockRecords: parsed.customClockRecords || [],
+        dutyWeekStarts: parsed.dutyWeekStarts || []
       }
     } catch (e) {
       console.error('加载自定义配置失败:', e)
@@ -136,7 +139,8 @@ onMounted(() => {
         customWorkdays: [],
         excludedWorkdays: [],
         excludedClockRecords: [],
-        customClockRecords: []
+        customClockRecords: [],
+        dutyWeekStarts: []
       }
     }
   }
@@ -523,7 +527,8 @@ const clearCache = () => {
       customWorkdays: [],
       excludedWorkdays: [],
       excludedClockRecords: [],
-      customClockRecords: []
+      customClockRecords: [],
+      dutyWeekStarts: []
     }
     
     // 重新初始化当前月份的统计数据，确保页面有内容显示

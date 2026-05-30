@@ -46,6 +46,29 @@
       </div>
     </div>
 
+    <!-- 值班周设置 -->
+    <div class="duty-week-section" :class="{ 'dark': isDarkMode }">
+      <h3 class="calendar-section-title">值班周设置</h3>
+      <p class="calendar-section-hint">
+        默认有效门槛为 21:00；勾选售后值班周后，该周有效门槛为 20:00。达标后值班时长均自 19:00 起算，以半小时为单位。
+      </p>
+      <div class="duty-week-list">
+        <label
+          v-for="week in weeksInView"
+          :key="week.start"
+          class="duty-week-item"
+          :class="{ 'dark': isDarkMode, 'selected': isWeekSelected(week.start) }"
+        >
+          <input
+            type="checkbox"
+            :checked="isWeekSelected(week.start)"
+            @change="toggleDutyWeek(week.start)"
+          />
+          <span class="duty-week-label">{{ week.label }}</span>
+        </label>
+      </div>
+    </div>
+
     <!-- 日历视图 -->
     <div class="calendars-container">
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
@@ -64,7 +87,7 @@
 
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
         <h3 class="calendar-section-title">打卡记录设置</h3>
-        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达到加班条件，⭐虚线边框=自定义记录，灰色=无记录，红色深浅=加班时长热力图）</p>
+        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色深浅=值班时长热力图）</p>
         <CalendarView
           :year="activeMonthYear"
           :month="activeMonthMonth"
@@ -123,6 +146,7 @@
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import CalendarView from './CalendarView.vue'
+import { getWeeksInMonth } from '../utils/weekUtils.js'
 
 const props = defineProps({
   statistics: Object,
@@ -156,6 +180,26 @@ const activeMonthMonth = computed(() => {
   const today = new Date()
   return today.getMonth() + 1
 })
+
+const weeksInView = computed(() => {
+  return getWeeksInMonth(activeMonthYear.value, activeMonthMonth.value)
+})
+
+const isWeekSelected = (weekStart) => {
+  return (props.customConfig?.dutyWeekStarts || []).includes(weekStart)
+}
+
+const toggleDutyWeek = (weekStart) => {
+  const dutyWeekStarts = props.customConfig?.dutyWeekStarts || []
+  const updatedStarts = dutyWeekStarts.includes(weekStart)
+    ? dutyWeekStarts.filter((start) => start !== weekStart)
+    : [...dutyWeekStarts, weekStart]
+
+  emit('update-custom-config', {
+    ...props.customConfig,
+    dutyWeekStarts: updatedStarts.sort()
+  })
+}
 
 // 工作日设置
 const newCustomWorkday = ref('')
@@ -359,6 +403,54 @@ const handleCalendarMonthChange = (monthItem) => {
 <style scoped>
 .statistics {
   margin-bottom: 2rem;
+}
+
+.duty-week-section {
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1.5rem;
+  margin-top: 2rem;
+}
+
+.duty-week-section.dark {
+  background: #2a2a2a;
+  border-color: #444;
+}
+
+.duty-week-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.duty-week-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.duty-week-item.dark {
+  border-color: #444;
+}
+
+.duty-week-item.selected {
+  border-color: #ff9800;
+  background: #fff8e1;
+}
+
+.duty-week-item.dark.selected {
+  border-color: #ff9800;
+  background: #3d2f1a;
+}
+
+.duty-week-label {
+  font-size: 0.9rem;
 }
 
 .calendars-container {
