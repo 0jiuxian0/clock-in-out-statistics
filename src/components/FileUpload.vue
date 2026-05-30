@@ -48,7 +48,7 @@ const handleFileSelect = (event) => {
 }
 
 const handleDrop = (event) => {
-  isDragover = false
+  isDragover.value = false
   const file = event.dataTransfer.files[0]
   if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.xls'))) {
     emit('file-uploaded', file)

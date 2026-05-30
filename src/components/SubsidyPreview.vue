@@ -20,7 +20,7 @@
           <span class="detail-value">{{ subsidy.message }}</span>
         </div>
         <div v-if="!subsidy.eligible" class="warning-message">
-          ⚠️ 还需值班 {{ (22 - subsidy.totalHours).toFixed(1) }} 小时才能达到补贴门槛
+          ⚠️ 还需值班 {{ Math.max(0, minHours - subsidy.totalHours).toFixed(1) }} 小时才能达到补贴门槛
         </div>
       </div>
     </div>
@@ -55,14 +55,18 @@
 <script setup>
 import { computed } from 'vue'
 import { calculateSubsidy, getSubsidyTiers } from '../utils/subsidyCalculator.js'
+import { getDutyRules } from '../utils/dutyRules.js'
 
 const props = defineProps({
   totalOvertime: Number,
+  dutyRules: Object,
   isDarkMode: Boolean
 })
 
-const subsidy = computed(() => calculateSubsidy(props.totalOvertime))
-const tiers = computed(() => getSubsidyTiers())
+const effectiveRules = computed(() => props.dutyRules || getDutyRules({}))
+const minHours = computed(() => effectiveRules.value.subsidyMinHours ?? 22)
+const subsidy = computed(() => calculateSubsidy(props.totalOvertime, effectiveRules.value))
+const tiers = computed(() => getSubsidyTiers(effectiveRules.value))
 
 const isInTier = (hours, tier) => {
   return hours >= tier.min && hours < tier.max
@@ -253,4 +257,3 @@ const isCurrentTier = (hours, tier) => {
   }
 }
 </style>
-

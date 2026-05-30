@@ -42,6 +42,28 @@ export function getWorkdaysInMonth(year, month, customConfig = {}) {
 }
 
 /**
+ * 判断指定日期是否为工作日（含调休、排除、节假日逻辑）
+ * @param {string} dateStr - YYYY-MM-DD
+ * @param {Object} customConfig
+ * @returns {boolean}
+ */
+export function isWorkday(dateStr, customConfig = {}) {
+  if (!dateStr) {
+    return false
+  }
+
+  const date = parseDate(dateStr)
+  if (!date) {
+    return false
+  }
+
+  const year = date.getFullYear()
+  const month = date.getMonth() + 1
+  const workdays = getWorkdaysInMonth(year, month, customConfig)
+  return workdays.includes(dateStr)
+}
+
+/**
  * 计算当月已上班天数
  * @param {Array} clockRecords - 打卡记录数组
  * @param {number} year - 年份

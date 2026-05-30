@@ -118,9 +118,7 @@ export function parseDetailData(detailData) {
   }
   
   console.log('📊 [Excel解析] 表头:', headers)
-  const records = []
-  
-  // 找到关键列的索引（支持多种可能的列名）
+
   const dateIndex = headers.findIndex(h => {
     if (!h) return false
     const hStr = String(h).trim()
@@ -171,53 +169,102 @@ export function parseDetailData(detailData) {
     throw new Error('Excel格式不正确，缺少必要的列')
   }
   
-  // 解析数据行
+  // 解析数据行，按日期聚合上班/下班
+  const dateMap = new Map()
   let processedCount = 0
   let skippedCount = 0
-  
+
+  const normalizeExcelTime = (value) => {
+    if (value === null || value === undefined || value === '') {
+      return ''
+    }
+    const text = String(value).trim()
+    if (/^\d+(\.\d+)?$/.test(text)) {
+      const serial = parseFloat(text)
+      const totalMinutes = Math.round(serial * 24 * 60)
+      const hours = Math.floor(totalMinutes / 60) % 24
+      const minutes = totalMinutes % 60
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+    }
+    return text.length >= 5 ? text.substring(0, 5) : text
+  }
+
+  const parseTimeValue = (timeStr) => {
+    if (!timeStr) return null
+    const parts = timeStr.split(':')
+    if (parts.length < 2) return null
+    return parseInt(parts[0], 10) + parseInt(parts[1], 10) / 60
+  }
+
+  const upsertDailyRecord = (date, patch) => {
+    const dateKey = String(date)
+    if (!dateMap.has(dateKey)) {
+      dateMap.set(dateKey, {
+        date: dateKey,
+        clockIn: '',
+        clockOut: ''
+      })
+    }
+    const current = dateMap.get(dateKey)
+    if ('clockIn' in patch) {
+      if (patch.clockIn) {
+        const currentIn = parseTimeValue(current.clockIn)
+        const incomingIn = parseTimeValue(patch.clockIn)
+        if (!current.clockIn || (incomingIn !== null && currentIn !== null && incomingIn < currentIn)) {
+          current.clockIn = patch.clockIn
+        }
+      } else if (!current.clockIn) {
+        current.clockIn = ''
+      }
+    }
+    if ('clockOut' in patch) {
+      if (patch.clockOut) {
+        const currentOut = parseTimeValue(current.clockOut)
+        const incomingOut = parseTimeValue(patch.clockOut)
+        if (!current.clockOut || (incomingOut !== null && currentOut !== null && incomingOut > currentOut)) {
+          current.clockOut = patch.clockOut
+        }
+      } else if (!current.clockOut) {
+        current.clockOut = ''
+      }
+    }
+    current.time = current.clockOut
+  }
+
   for (let i = formatInfo.dataStartRow; i < detailData.length; i++) {
     const row = detailData[i]
     if (!row || row.length === 0) continue
-    
-    // 跳过空行（格式2可能在表头后有空行）
+
     if (row.every(cell => !cell || String(cell).trim() === '')) continue
-    
+
     const date = row[dateIndex]
-    const type = row[typeIndex]
-    const time = row[timeIndex]
-    
-    // 只处理下班记录（即使time为空也要记录，因为可能是缺卡）
-    if (type && (type.includes('下班') || type === '下班')) {
-      if (date) {
-        const record = {
-          date: date,
-          type: type,
-          time: time || '', // 允许time为空（缺卡情况）
-          rawRow: row
-        }
-        records.push(record)
-        processedCount++
-        
-        // 打印前5条记录作为示例
-        if (processedCount <= 5) {
-          console.log(`📝 [Excel解析] 记录 ${processedCount}:`, {
-            日期: date,
-            类型: type,
-            时间: time || '(空)',
-            原始时间值: time
-          })
-        }
-      } else {
-        skippedCount++
-      }
+    const type = String(row[typeIndex] || '').trim()
+    const time = normalizeExcelTime(row[timeIndex])
+
+    if (!date) {
+      skippedCount++
+      continue
+    }
+
+    const isClockIn = type.includes('上班') || type === '上班'
+    const isClockOut = type.includes('下班') || type === '下班'
+
+    if (isClockIn) {
+      upsertDailyRecord(date, { clockIn: time || '' })
+      processedCount++
+    } else if (isClockOut) {
+      upsertDailyRecord(date, { clockOut: time || '' })
+      processedCount++
     } else {
       skippedCount++
     }
   }
-  
-  console.log(`✅ [Excel解析] 解析完成 - 处理了 ${processedCount} 条下班记录，跳过 ${skippedCount} 条`)
+
+  const records = Array.from(dateMap.values())
+
+  console.log(`✅ [Excel解析] 解析完成 - 处理了 ${processedCount} 条打卡记录，跳过 ${skippedCount} 条`)
   console.log('📊 [Excel解析] 前3条记录详情:', records.slice(0, 3))
-  
+
   return records
 }
 

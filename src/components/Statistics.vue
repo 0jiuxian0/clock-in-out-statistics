@@ -32,7 +32,7 @@
       </div>
 
       <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">距离22小时还差</div>
+        <div class="stat-label">距离{{ dutyRules.subsidyMinHours }}小时还差</div>
         <div class="stat-value" :class="{ 'warning': statistics.remainingHours > 0 }">
           {{ statistics.remainingHours.toFixed(1) }} 小时
         </div>
@@ -46,11 +46,18 @@
       </div>
     </div>
 
+    <!-- 值班规则配置 -->
+    <RuleSettings
+      :custom-config="customConfig"
+      :is-dark-mode="isDarkMode"
+      @update-custom-config="(config) => emit('update-custom-config', config)"
+    />
+
     <!-- 值班周设置 -->
     <div class="duty-week-section" :class="{ 'dark': isDarkMode }">
       <h3 class="calendar-section-title">值班周设置</h3>
       <p class="calendar-section-hint">
-        默认有效门槛为 21:00；勾选售后值班周后，该周有效门槛为 20:00。达标后值班时长均自 19:00 起算，以半小时为单位。
+        默认有效门槛为 {{ dutyRules.thresholdNormal }}；勾选售后值班周后，该周有效门槛为 {{ dutyRules.thresholdDutyWeek }}。达标后值班时长均自 {{ dutyRules.overtimeStart }} 起算，以 {{ dutyRules.roundUnit }} 小时为单位。
       </p>
       <div class="duty-week-list">
         <label
@@ -111,15 +118,24 @@
         <div class="modal-body">
           <p class="hint">日期: {{ clockInputDate }}</p>
           <div class="clock-input-group">
+            <label>上班时间（非工作日必填）：</label>
+            <input
+              type="time"
+              v-model="clockInputClockIn"
+              class="time-input"
+              :class="{ 'dark': isDarkMode }"
+            />
+          </div>
+          <div class="clock-input-group">
             <label>下班时间（可选）：</label>
             <input 
               type="time" 
-              v-model="clockInputTime"
+              v-model="clockInputClockOut"
               class="time-input"
               :class="{ 'dark': isDarkMode }"
               placeholder="如：20:30"
             />
-            <p class="hint-small">留空则仅排除此日打卡记录，不计算加班时长</p>
+            <p class="hint-small">留空下班时间则仅排除此日打卡记录，不计算值班时长</p>
           </div>
           <div class="modal-actions">
             <button 
@@ -146,7 +162,9 @@
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import CalendarView from './CalendarView.vue'
+import RuleSettings from './RuleSettings.vue'
 import { getWeeksInMonth } from '../utils/weekUtils.js'
+import { getDutyRules } from '../utils/dutyRules.js'
 
 const props = defineProps({
   statistics: Object,
@@ -162,7 +180,10 @@ const emit = defineEmits(['update-custom-config', 'month-change'])
 // 打卡记录输入模态框
 const showClockInputModal = ref(false)
 const clockInputDate = ref('')
-const clockInputTime = ref('')
+const clockInputClockIn = ref('')
+const clockInputClockOut = ref('')
+
+const dutyRules = computed(() => getDutyRules(props.customConfig))
 
 // 日历显示的月份（从activeMonth获取，如果没有则使用当前月份）
 const activeMonthYear = computed(() => {
@@ -187,6 +208,34 @@ const weeksInView = computed(() => {
 
 const isWeekSelected = (weekStart) => {
   return (props.customConfig?.dutyWeekStarts || []).includes(weekStart)
+}
+
+const getClockRecordForDate = (date) => {
+  const customRecord = (props.customConfig?.customClockRecords || []).find((r) => r.date === date)
+  if (customRecord) {
+    return {
+      clockIn: customRecord.clockIn || '',
+      clockOut: customRecord.clockOut || customRecord.time || ''
+    }
+  }
+
+  const processedRecord = (props.processedRecords || []).find((r) => r.date === date)
+  if (processedRecord) {
+    return {
+      clockIn: processedRecord.clockIn || '',
+      clockOut: processedRecord.clockOut || processedRecord.clockTime || ''
+    }
+  }
+
+  return { clockIn: '', clockOut: '' }
+}
+
+const openClockInputModal = (date) => {
+  const record = getClockRecordForDate(date)
+  clockInputDate.value = date
+  clockInputClockIn.value = record.clockIn
+  clockInputClockOut.value = record.clockOut
+  showClockInputModal.value = true
 }
 
 const toggleDutyWeek = (weekStart) => {
@@ -332,64 +381,47 @@ const handleWorkdayDateClick = ({ date }) => {
 
 // 处理打卡记录日历点击
 const handleClockDateClick = ({ date }) => {
-  console.log('🕐 [打卡日历] 点击日期:', date)
   const excludedClockRecords = props.customConfig?.excludedClockRecords || []
-  const customClockRecords = props.customConfig?.customClockRecords || []
-  const customRecord = customClockRecords.find(r => r.date === date)
-  
-  let updated = { ...props.customConfig }
-  
-  if (customRecord) {
-    // 如果已有自定义记录，删除
-    updated.customClockRecords = customClockRecords.filter(r => r.date !== date)
-    emit('update-custom-config', updated)
-  } else if (excludedClockRecords.includes(date)) {
-    // 如果已在排除列表中，移除（恢复原始记录）
-    updated.excludedClockRecords = excludedClockRecords.filter(d => d !== date)
-    emit('update-custom-config', updated)
-  } else {
-    // 打开输入模态框
-    clockInputDate.value = date
-    clockInputTime.value = ''
-    showClockInputModal.value = true
+
+  if (excludedClockRecords.includes(date)) {
+    emit('update-custom-config', {
+      ...props.customConfig,
+      excludedClockRecords: excludedClockRecords.filter((d) => d !== date)
+    })
+    return
   }
+
+  openClockInputModal(date)
 }
 
 // 关闭打卡记录输入模态框
 const closeClockInputModal = () => {
   showClockInputModal.value = false
   clockInputDate.value = ''
-  clockInputTime.value = ''
+  clockInputClockIn.value = ''
+  clockInputClockOut.value = ''
 }
 
-// 确认打卡记录输入
 const confirmClockInput = () => {
   const date = clockInputDate.value
-  const time = clockInputTime.value.trim()
+  const clockIn = clockInputClockIn.value.trim()
+  const clockOut = clockInputClockOut.value.trim()
   const excludedClockRecords = props.customConfig?.excludedClockRecords || []
   const customClockRecords = props.customConfig?.customClockRecords || []
-  
+
   let updated = { ...props.customConfig }
-  
-  if (time === '') {
-    // 空输入，排除打卡记录
-    updated.excludedClockRecords = [...excludedClockRecords.filter(d => d !== date), date]
-    updated.customClockRecords = customClockRecords.filter(r => r.date !== date) // 互斥
+
+  if (clockOut === '') {
+    updated.excludedClockRecords = [...excludedClockRecords.filter((d) => d !== date), date]
+    updated.customClockRecords = customClockRecords.filter((r) => r.date !== date)
   } else {
-    // 有输入，添加自定义打卡记录
-    // 验证时间格式（time input已经保证了格式，但再验证一次）
-    if (/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/.test(time)) {
-      updated.customClockRecords = [
-        ...customClockRecords.filter(r => r.date !== date),
-        { date, time }
-      ]
-      updated.excludedClockRecords = excludedClockRecords.filter(d => d !== date) // 互斥
-    } else {
-      alert('时间格式不正确，请输入 HH:MM 格式，如 20:30')
-      return
-    }
+    updated.customClockRecords = [
+      ...customClockRecords.filter((r) => r.date !== date),
+      { date, clockIn, clockOut }
+    ]
+    updated.excludedClockRecords = excludedClockRecords.filter((d) => d !== date)
   }
-  
+
   emit('update-custom-config', updated)
   closeClockInputModal()
 }
@@ -458,6 +490,7 @@ const handleCalendarMonthChange = (monthItem) => {
   grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
   gap: 2rem;
   margin-top: 2rem;
+  min-width: 0;
 }
 
 .calendar-section {
@@ -465,6 +498,9 @@ const handleCalendarMonthChange = (monthItem) => {
   border: 1px solid #e0e0e0;
   border-radius: 8px;
   padding: 1.5rem;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .calendar-section.dark {

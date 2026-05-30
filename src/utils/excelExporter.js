@@ -19,14 +19,14 @@ export function exportToExcel(records, filename = '打卡记录') {
   // 表头
   detailData.push(['日期', '打卡类型', '实际打卡时间'])
   
-  // 数据行（只导出下班记录）
   records.forEach(record => {
-    if (record.type && (record.type.includes('下班') || record.type === '下班')) {
-      detailData.push([
-        record.date || '',
-        record.type || '下班',
-        record.time || ''
-      ])
+    const clockIn = record.clockIn || ''
+    const clockOut = record.clockOut || record.time || ''
+    if (clockIn) {
+      detailData.push([record.date || '', '上班', clockIn])
+    }
+    if (clockOut) {
+      detailData.push([record.date || '', '下班', clockOut])
     }
   })
 

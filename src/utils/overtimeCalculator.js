@@ -1,106 +1,231 @@
 import { parseDate } from './workdayCalculator.js'
 import { formatDate } from './holidays.js'
 import { isDutyWeek } from './weekUtils.js'
-
-const OVERTIME_START = 19.0
-const THRESHOLD_NORMAL = 21.0
-const THRESHOLD_DUTY_WEEK = 20.0
+import { isWorkday } from './workdayCalculator.js'
+import { getDutyRules, parseRuleTime } from './dutyRules.js'
 
 /**
  * 解析时间字符串为小时数
  * @param {string} timeStr - 时间字符串，如 "20:09" 或 "20:09:00"
- * @returns {number} 小时数（24小时制）
+ * @returns {number|null} 小时数（24小时制）
  */
-function parseTime(timeStr) {
+export function parseTime(timeStr) {
   if (!timeStr) {
     return null
   }
-  
-  const parts = timeStr.split(':')
+
+  const parts = String(timeStr).split(':')
   if (parts.length >= 2) {
-    const hours = parseInt(parts[0])
-    const minutes = parseInt(parts[1])
-    const result = hours + minutes / 60
-    return result
+    const hours = parseInt(parts[0], 10)
+    const minutes = parseInt(parts[1], 10)
+    if (Number.isNaN(hours) || Number.isNaN(minutes)) {
+      return null
+    }
+    return hours + minutes / 60
   }
-  
+
   return null
 }
 
-/**
- * 计算值班/加班时长（以半小时为单位）
- * @param {string} clockTime - 下班打卡时间，如 "20:09"
- * @param {Object} options
- * @param {boolean} options.isDutyWeek - 是否为售后值班周
- * @returns {number} 值班时长（小时），如 1.5 表示 1.5小时
- */
-export function calculateOvertimeHours(clockTime, { isDutyWeek: isDutyWeekFlag = false } = {}) {
-  if (!clockTime) {
+function roundDownToUnit(hours, unit) {
+  if (unit <= 0) {
+    return hours
+  }
+  return Math.floor(hours / unit) * unit
+}
+
+function overlapHours(rangeStart, rangeEnd, breakStart, breakEnd) {
+  if (
+    rangeStart === null ||
+    rangeEnd === null ||
+    breakStart === null ||
+    breakEnd === null ||
+    rangeEnd <= rangeStart ||
+    breakEnd <= breakStart
+  ) {
     return 0
   }
 
-  const time = parseTime(clockTime)
+  const start = Math.max(rangeStart, breakStart)
+  const end = Math.min(rangeEnd, breakEnd)
+  return Math.max(0, end - start)
+}
+
+/**
+ * 工作日值班时长（门槛 + 起算点）
+ */
+export function calculateWorkdayHours(clockOut, { isDutyWeek: isDutyWeekFlag = false, rules } = {}) {
+  if (!clockOut || !rules) {
+    return 0
+  }
+
+  const time = parseTime(clockOut)
   if (time === null) {
     return 0
   }
 
-  const threshold = isDutyWeekFlag ? THRESHOLD_DUTY_WEEK : THRESHOLD_NORMAL
-  if (time < threshold) {
+  const threshold = parseRuleTime(
+    isDutyWeekFlag ? rules.thresholdDutyWeek : rules.thresholdNormal
+  )
+  const overtimeStart = parseRuleTime(rules.overtimeStart)
+
+  if (threshold === null || overtimeStart === null || time < threshold) {
     return 0
   }
 
-  const overtimeHours = time - OVERTIME_START
-  return Math.floor(overtimeHours * 2) / 2
-}
-
-function calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts) {
-  if (!clockTime) {
-    return 0
-  }
-  return calculateOvertimeHours(clockTime, {
-    isDutyWeek: isDutyWeek(dateStr, dutyWeekStarts)
-  })
+  const overtimeHours = time - overtimeStart
+  return roundDownToUnit(overtimeHours, rules.roundUnit)
 }
 
 /**
- * 处理打卡记录，计算加班时长
- * @param {Array} records - 打卡记录数组
- * @param {Object} customConfig - 自定义配置对象
- * @returns {Array} 处理后的记录，包含加班时长
+ * 非工作日值班时长（扣除休息时段）
+ */
+export function calculateNonWorkdayHours(clockIn, clockOut, rules) {
+  if (!clockIn || !clockOut || !rules) {
+    return 0
+  }
+
+  const start = parseTime(clockIn)
+  const end = parseTime(clockOut)
+  if (start === null || end === null || end <= start) {
+    return 0
+  }
+
+  let hours = end - start
+  for (const breakPeriod of rules.nonWorkdayBreaks || []) {
+    const breakStart = parseRuleTime(breakPeriod.start)
+    const breakEnd = parseRuleTime(breakPeriod.end)
+    hours -= overlapHours(start, end, breakStart, breakEnd)
+  }
+
+  return roundDownToUnit(Math.max(0, hours), rules.roundUnit)
+}
+
+/**
+ * 统一计算某日值班时长
+ */
+export function calculateHoursForDate({ dateStr, clockIn, clockOut }, customConfig = {}) {
+  const rules = getDutyRules(customConfig)
+  const clockOutTime = clockOut || ''
+  const clockInTime = clockIn || ''
+
+  if (isWorkday(dateStr, customConfig)) {
+    return calculateWorkdayHours(clockOutTime, {
+      isDutyWeek: isDutyWeek(dateStr, customConfig.dutyWeekStarts || []),
+      rules
+    })
+  }
+
+  return calculateNonWorkdayHours(clockInTime, clockOutTime, rules)
+}
+
+/**
+ * @deprecated 保留兼容，内部转 calculateWorkdayHours
+ */
+export function calculateOvertimeHours(clockTime, { isDutyWeek: isDutyWeekFlag = false, rules = null } = {}) {
+  const effectiveRules = rules || getDutyRules({})
+  return calculateWorkdayHours(clockTime, { isDutyWeek: isDutyWeekFlag, rules: effectiveRules })
+}
+
+function normalizeCustomRecord(record) {
+  return {
+    date: record.date,
+    clockIn: record.clockIn || '',
+    clockOut: record.clockOut || record.time || ''
+  }
+}
+
+function buildProcessedRecord({
+  dateStr,
+  originalDate,
+  clockIn,
+  clockOut,
+  customConfig,
+  isCustom = false
+}) {
+  const isNonWorkday = !isWorkday(dateStr, customConfig)
+  const overtimeHours = calculateHoursForDate(
+    { dateStr, clockIn, clockOut },
+    customConfig
+  )
+
+  return {
+    date: dateStr,
+    originalDate: originalDate || dateStr,
+    clockIn,
+    clockOut,
+    clockTime: clockOut,
+    overtimeHours,
+    isNonWorkday,
+    hasClockRecord: true,
+    isCustom
+  }
+}
+
+function mergeRecordFields(existing, incoming) {
+  const next = {
+    clockIn: existing.clockIn || '',
+    clockOut: existing.clockOut || existing.clockTime || ''
+  }
+
+  if (incoming.clockIn) {
+    const existingIn = parseTime(next.clockIn)
+    const incomingIn = parseTime(incoming.clockIn)
+    if (!next.clockIn || (incomingIn !== null && existingIn !== null && incomingIn < existingIn)) {
+      next.clockIn = incoming.clockIn
+    } else if (!next.clockIn) {
+      next.clockIn = incoming.clockIn
+    }
+  }
+
+  if (incoming.clockOut) {
+    const existingOut = parseTime(next.clockOut)
+    const incomingOut = parseTime(incoming.clockOut)
+    if (!next.clockOut || (incomingOut !== null && existingOut !== null && incomingOut > existingOut)) {
+      next.clockOut = incoming.clockOut
+    } else if (!next.clockOut) {
+      next.clockOut = incoming.clockOut
+    }
+  }
+
+  return next
+}
+
+/**
+ * 处理打卡记录，计算值班时长
  */
 export function processClockRecords(records, customConfig = {}) {
   console.log('🔄 [记录处理] 开始处理打卡记录')
   console.log('🔄 [记录处理] 原始记录数量:', records.length)
-  console.log('🔄 [记录处理] 自定义配置:', customConfig)
-  
+
   const excludedClockRecords = customConfig.excludedClockRecords || []
   const customClockRecords = customConfig.customClockRecords || []
-  const dutyWeekStarts = customConfig.dutyWeekStarts || []
-  
-  // 按日期分组，同一天取最晚的下班记录
+
   const dateMap = new Map()
   let processedCount = 0
   let skippedCount = 0
-  
-  // 先处理用户自定义的打卡记录
-  customClockRecords.forEach(customRecord => {
-    const dateStr = customRecord.date
-    if (dateStr) {
-      const clockTime = customRecord.time || ''
-      const overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
-      dateMap.set(dateStr, {
-        date: dateStr,
-        originalDate: dateStr,
-        clockTime: clockTime,
-        overtimeHours: overtimeHours,
-        hasClockRecord: true,
-        isCustom: true // 标记为自定义记录
-      })
-      processedCount++
-      console.log(`📝 [记录处理] 添加自定义打卡记录: ${dateStr} ${clockTime || '(空)'}`)
+
+  customClockRecords.forEach((customRecord) => {
+    const normalized = normalizeCustomRecord(customRecord)
+    const dateStr = normalized.date
+    if (!dateStr) {
+      return
     }
+
+    dateMap.set(
+      dateStr,
+      buildProcessedRecord({
+        dateStr,
+        originalDate: dateStr,
+        clockIn: normalized.clockIn,
+        clockOut: normalized.clockOut,
+        customConfig,
+        isCustom: true
+      })
+    )
+    processedCount++
   })
-  
+
   records.forEach((record, index) => {
     const date = parseDate(record.date)
     if (!date) {
@@ -110,126 +235,75 @@ export function processClockRecords(records, customConfig = {}) {
       }
       return
     }
-    
+
     const dateStr = formatDate(date)
-    
-    // 如果该日期被用户排除，跳过
+
     if (excludedClockRecords.includes(dateStr)) {
       skippedCount++
-      console.log(`⏭️ [记录处理] 跳过排除的打卡记录: ${dateStr}`)
       return
     }
-    
-    // 如果该日期已有自定义记录，跳过原始记录
+
     if (dateMap.has(dateStr) && dateMap.get(dateStr).isCustom) {
       skippedCount++
-      console.log(`⏭️ [记录处理] 跳过原始记录（已有自定义记录）: ${dateStr}`)
       return
     }
-    
-    const clockTime = record.time || ''
-    
-    // 如果clockTime为空，仍然记录，但加班时长为0
+
+    const incoming = {
+      clockIn: record.clockIn || '',
+      clockOut: record.clockOut || record.time || ''
+    }
+
     if (!dateMap.has(dateStr)) {
-      const overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
-      const newRecord = {
-        date: dateStr,
-        originalDate: record.date,
-        clockTime: clockTime,
-        overtimeHours: overtimeHours,
-        hasClockRecord: true // 标记是否有打卡记录（即使时间为空也算有记录）
-      }
-      dateMap.set(dateStr, newRecord)
-      processedCount++
-      
-      if (processedCount <= 5) {
-        console.log(`📅 [记录处理] 新日期记录 ${processedCount}:`, {
-          日期: dateStr,
-          原始日期: record.date,
-          打卡时间: clockTime || '(空)',
-          加班时长: overtimeHours
+      dateMap.set(
+        dateStr,
+        buildProcessedRecord({
+          dateStr,
+          originalDate: record.date,
+          clockIn: incoming.clockIn,
+          clockOut: incoming.clockOut,
+          customConfig,
+          isCustom: false
         })
-      }
+      )
+      processedCount++
     } else {
-      // 如果已有记录，比较时间，取最晚的
       const existing = dateMap.get(dateStr)
-      const existingTime = parseTime(existing.clockTime)
-      const currentTime = parseTime(clockTime)
-      
-      // 如果新记录有时间且比现有记录晚，更新
-      if (currentTime && existingTime && currentTime > existingTime) {
-        console.log(`🔄 [记录处理] 更新日期 ${dateStr} 的记录，新时间更晚: ${clockTime} > ${existing.clockTime}`)
-        existing.clockTime = clockTime
-        existing.overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
-      } else if (currentTime && !existingTime) {
-        // 如果现有记录没有时间，新记录有时间，使用新记录
-        console.log(`🔄 [记录处理] 更新日期 ${dateStr} 的记录，使用新时间: ${clockTime}`)
-        existing.clockTime = clockTime
-        existing.overtimeHours = calculateOvertimeForDate(clockTime, dateStr, dutyWeekStarts)
-      }
+      const merged = mergeRecordFields(existing, incoming)
+      dateMap.set(
+        dateStr,
+        buildProcessedRecord({
+          dateStr,
+          originalDate: existing.originalDate,
+          clockIn: merged.clockIn,
+          clockOut: merged.clockOut,
+          customConfig,
+          isCustom: false
+        })
+      )
     }
   })
-  
+
   const result = Array.from(dateMap.values())
   console.log(`✅ [记录处理] 处理完成 - 处理了 ${processedCount} 条记录，跳过 ${skippedCount} 条`)
-  console.log('📊 [记录处理] 处理后的记录总数:', result.length)
-  console.log('📊 [记录处理] 前5条处理后的记录:', result.slice(0, 5).map(r => ({
-    日期: r.date,
-    打卡时间: r.clockTime || '(空)',
-    加班时长: r.overtimeHours
-  })))
-  
-  // 统计有加班时长的记录
-  const overtimeRecords = result.filter(r => r.overtimeHours > 0)
-  console.log(`📊 [记录处理] 有加班时长的记录数: ${overtimeRecords.length}/${result.length}`)
-  if (overtimeRecords.length > 0) {
-    console.log('📊 [记录处理] 有加班时长的记录:', overtimeRecords.slice(0, 5))
-  }
-  
   return result
 }
 
 /**
- * 计算当月总加班时长
- * @param {Array} processedRecords - 处理后的打卡记录
- * @param {number} year - 年份
- * @param {number} month - 月份
- * @returns {number} 总加班时长（小时）
+ * 计算当月总值班时长
  */
 export function calculateTotalOvertime(processedRecords, year, month) {
-  console.log(`📈 [总加班计算] 开始计算 ${year}年${month}月的总加班时长`)
-  console.log(`📈 [总加班计算] 处理后的记录总数: ${processedRecords.length}`)
-  
   let total = 0
-  let matchedCount = 0
-  const matchedRecords = []
-  
-  processedRecords.forEach(record => {
-    // record.date 已经是 YYYY-MM-DD 格式
-    if (record.date) {
-      const date = new Date(record.date + 'T00:00:00')
-      if (date.getFullYear() === year && date.getMonth() + 1 === month) {
-        const hours = record.overtimeHours || 0
-        total += hours
-        matchedCount++
-        if (hours > 0) {
-          matchedRecords.push({
-            日期: record.date,
-            打卡时间: record.clockTime || '(空)',
-            加班时长: hours
-          })
-        }
-      }
+
+  processedRecords.forEach((record) => {
+    if (!record.date) {
+      return
+    }
+
+    const date = new Date(record.date + 'T00:00:00')
+    if (date.getFullYear() === year && date.getMonth() + 1 === month) {
+      total += record.overtimeHours || 0
     }
   })
-  
-  console.log(`📈 [总加班计算] ${year}年${month}月 - 匹配记录数: ${matchedCount}, 总加班时长: ${total}小时`)
-  if (matchedRecords.length > 0) {
-    console.log(`📈 [总加班计算] 有加班时长的记录:`, matchedRecords)
-  } else {
-    console.warn(`⚠️ [总加班计算] 没有找到有加班时长的记录！`)
-  }
-  
+
   return total
 }
-

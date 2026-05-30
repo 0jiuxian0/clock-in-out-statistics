@@ -36,8 +36,9 @@ import { ref, computed, watch } from 'vue'
 import { formatDate } from '../utils/holidays.js'
 import { isHoliday } from '../utils/holidays.js'
 import { getWorkdaysInMonth } from '../utils/workdayCalculator.js'
-import { calculateOvertimeHours } from '../utils/overtimeCalculator.js'
+import { calculateHoursForDate } from '../utils/overtimeCalculator.js'
 import { isDutyWeek } from '../utils/weekUtils.js'
+import { isWorkday } from '../utils/workdayCalculator.js'
 
 const props = defineProps({
   year: Number,
@@ -162,26 +163,17 @@ const getDayBadge = (day) => {
   const dateStr = formatDate(day)
   
   if (props.mode === 'clock') {
-    const excludedClockRecords = props.customConfig?.excludedClockRecords || []
-    // 如果已排除，不显示时间
-    if (excludedClockRecords.includes(dateStr)) {
+    const times = getRecordTimes(dateStr)
+    if (!times) {
       return ''
     }
-    
-    // 优先显示自定义记录的时间
-    const customClockRecords = props.customConfig?.customClockRecords || []
-    const customRecord = customClockRecords.find(r => r.date === dateStr)
-    if (customRecord && customRecord.time) {
-      return customRecord.time.substring(0, 5) // 显示时间，如 "20:30"
+
+    const clockIn = formatBadgeTime(times.clockIn)
+    const clockOut = formatBadgeTime(times.clockOut)
+    if (clockIn && clockOut) {
+      return `${clockIn}\n${clockOut}`
     }
-    
-    // 显示原始记录的时间
-    if (props.processedRecords) {
-      const originalRecord = props.processedRecords.find(r => r.date === dateStr && !r.isCustom)
-      if (originalRecord && originalRecord.clockTime) {
-        return originalRecord.clockTime.substring(0, 5) // 显示时间，如 "20:30"
-      }
-    }
+    return clockOut || clockIn
   }
   
   return ''
@@ -217,10 +209,17 @@ const getDayTooltip = (day) => {
     
     if (excludedClockRecords.includes(dateStr)) {
       return '点击恢复：使用原始打卡记录'
-    } else if (customClockRecords.some(r => r.date === dateStr)) {
-      return '点击删除：删除自定义打卡记录'
+    }
+
+    const times = getRecordTimes(dateStr)
+    if (times && !isWorkday(dateStr, props.customConfig || {}) && times.clockOut && !times.clockIn) {
+      return '非工作日缺少上班时间，请手动补全后才会计入值班时长'
+    }
+
+    if (customClockRecords.some(r => r.date === dateStr)) {
+      return '点击编辑：修改自定义打卡记录'
     } else if (hasOriginalClockRecord(day)) {
-      return '点击排除：排除此日打卡记录，或点击添加自定义记录'
+      return '点击编辑：修改或排除此日打卡记录'
     } else {
       return '点击添加：添加自定义打卡记录'
     }
@@ -326,34 +325,50 @@ const isDutyWeekDay = (day) => {
   return isDutyWeek(dateStr, props.customConfig?.dutyWeekStarts || [])
 }
 
+const formatBadgeTime = (timeStr) => {
+  if (!timeStr) return ''
+  return String(timeStr).substring(0, 5)
+}
+
+const getRecordTimes = (dateStr) => {
+  const excludedClockRecords = props.customConfig?.excludedClockRecords || []
+  if (excludedClockRecords.includes(dateStr)) {
+    return null
+  }
+
+  const customRecord = (props.customConfig?.customClockRecords || []).find((r) => r.date === dateStr)
+  if (customRecord) {
+    return {
+      clockIn: customRecord.clockIn || '',
+      clockOut: customRecord.clockOut || customRecord.time || ''
+    }
+  }
+
+  const processedRecord = (props.processedRecords || []).find((r) => r.date === dateStr)
+  if (processedRecord) {
+    return {
+      clockIn: processedRecord.clockIn || '',
+      clockOut: processedRecord.clockOut || processedRecord.clockTime || ''
+    }
+  }
+
+  return null
+}
+
 // 获取日期的值班时长
 const getOvertimeHours = (day) => {
   if (!day || props.mode !== 'clock') return 0
 
   const dateStr = formatDate(day)
-  const excludedClockRecords = props.customConfig?.excludedClockRecords || []
-  const dutyWeekStarts = props.customConfig?.dutyWeekStarts || []
-  const isDutyWeekFlag = isDutyWeek(dateStr, dutyWeekStarts)
-
-  if (excludedClockRecords.includes(dateStr)) {
+  const times = getRecordTimes(dateStr)
+  if (!times) {
     return 0
   }
 
-  const customClockRecords = props.customConfig?.customClockRecords || []
-  const customRecord = customClockRecords.find(r => r.date === dateStr)
-  if (customRecord) {
-    if (!customRecord.time) return 0
-    return calculateOvertimeHours(customRecord.time, { isDutyWeek: isDutyWeekFlag })
-  }
-
-  if (props.processedRecords) {
-    const record = props.processedRecords.find(r => r.date === dateStr && !r.isCustom)
-    if (record) {
-      return record.overtimeHours || 0
-    }
-  }
-
-  return 0
+  return calculateHoursForDate(
+    { dateStr, clockIn: times.clockIn, clockOut: times.clockOut },
+    props.customConfig || {}
+  )
 }
 
 // 获取日期的热力图样式
@@ -421,6 +436,9 @@ const getDayStyle = (day) => {
   border-radius: 8px;
   padding: 0;
   margin-bottom: 0;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .calendar-view.dark {
@@ -478,8 +496,8 @@ const getDayStyle = (day) => {
 
 .calendar-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 0.5rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
   margin-bottom: 0.5rem;
 }
 
@@ -497,12 +515,13 @@ const getDayStyle = (day) => {
 
 .calendar-days {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 0.5rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
 }
 
 .calendar-day {
   aspect-ratio: 1;
+  min-width: 0;
   border: 1px solid #e0e0e0;
   border-radius: 6px;
   display: flex;
@@ -510,11 +529,12 @@ const getDayStyle = (day) => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
   position: relative;
-  padding: 0.25rem;
+  padding: 0.15rem;
   background: white;
-  overflow: visible;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .calendar-view.dark .calendar-day {
@@ -524,7 +544,6 @@ const getDayStyle = (day) => {
 
 .calendar-day:hover {
   border-color: #4a90e2;
-  transform: scale(1.05);
   z-index: 1;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
@@ -541,8 +560,10 @@ const getDayStyle = (day) => {
 }
 
 .day-number {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
+  line-height: 1;
   color: #333;
+  flex-shrink: 0;
 }
 
 .calendar-view.dark .day-number {
@@ -550,11 +571,15 @@ const getDayStyle = (day) => {
 }
 
 .day-badge {
-  font-size: 0.7rem;
-  margin-top: 0.25rem;
-  padding: 0.1rem 0.3rem;
+  font-size: 0.6rem;
+  line-height: 1.15;
+  margin-top: 0.15rem;
+  padding: 0.05rem 0.15rem;
   border-radius: 3px;
   font-weight: 500;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .badge-time {
@@ -563,7 +588,8 @@ const getDayStyle = (day) => {
   font-weight: 600;
   display: block;
   text-align: center;
-  white-space: nowrap;
+  white-space: pre-line;
+  overflow: hidden;
 }
 
 .calendar-view.dark .badge-time {

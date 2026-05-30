@@ -56,6 +56,7 @@
           
           <SubsidyPreview 
             :totalOvertime="currentMonthStats.totalOvertime"
+            :duty-rules="dutyRules"
             :isDarkMode="isDarkMode"
           />
         </div>
@@ -72,10 +73,11 @@ import SubsidyPreview from './components/SubsidyPreview.vue'
 import MonthTabs from './components/MonthTabs.vue'
 import { parseExcel, parseDetailData } from './utils/excelParser.js'
 import { exportToExcel } from './utils/excelExporter.js'
-import { processClockRecords, calculateTotalOvertime } from './utils/overtimeCalculator.js'
+import { processClockRecords, calculateTotalOvertime, parseTime } from './utils/overtimeCalculator.js'
 import { getRemainingWorkdays, getTotalWorkdaysInMonth, getWorkdaysInMonth, parseDate } from './utils/workdayCalculator.js'
 import { detectMonths, formatMonthName } from './utils/monthDetector.js'
 import { formatDate } from './utils/holidays.js'
+import { getDutyRules } from './utils/dutyRules.js'
 
 const isDarkMode = ref(false)
 const monthsData = ref([]) // 存储所有月份的数据
@@ -94,8 +96,20 @@ const customConfig = ref({
   // 新增的打卡记录：{ date: '2025-12-01', time: '20:30' }
   customClockRecords: [],
   // 值班周：各周周一日期，如 '2026-04-07'
-  dutyWeekStarts: []
+  dutyWeekStarts: [],
+  // 用户自定义值班规则，null 表示默认
+  dutyRules: null
 })
+
+const dutyRules = computed(() => getDutyRules(customConfig.value))
+
+function migrateCustomClockRecords(records = []) {
+  return records.map((record) => ({
+    date: record.date,
+    clockIn: record.clockIn || '',
+    clockOut: record.clockOut || record.time || ''
+  }))
+}
 
 // 当前月份的统计数据
 const currentMonthStats = computed(() => {
@@ -129,8 +143,9 @@ onMounted(() => {
         customWorkdays: parsed.customWorkdays || [],
         excludedWorkdays: parsed.excludedWorkdays || [],
         excludedClockRecords: parsed.excludedClockRecords || [],
-        customClockRecords: parsed.customClockRecords || [],
-        dutyWeekStarts: parsed.dutyWeekStarts || []
+        customClockRecords: migrateCustomClockRecords(parsed.customClockRecords || []),
+        dutyWeekStarts: parsed.dutyWeekStarts || [],
+        dutyRules: parsed.dutyRules || null
       }
     } catch (e) {
       console.error('加载自定义配置失败:', e)
@@ -140,7 +155,8 @@ onMounted(() => {
         excludedWorkdays: [],
         excludedClockRecords: [],
         customClockRecords: [],
-        dutyWeekStarts: []
+        dutyWeekStarts: [],
+        dutyRules: null
       }
     }
   }
@@ -223,71 +239,70 @@ const handleFileUploaded = async (file) => {
   }
 }
 
+// 合并同日打卡记录：保留最早上班、最晚下班
+const mergeRecordPair = (existing, incoming) => {
+  const merged = {
+    date: existing?.date || incoming?.date,
+    clockIn: existing?.clockIn || incoming?.clockIn || '',
+    clockOut: existing?.clockOut || existing?.time || incoming?.clockOut || incoming?.time || ''
+  }
+
+  const incomingClockIn = incoming?.clockIn || ''
+  const incomingClockOut = incoming?.clockOut || incoming?.time || ''
+  const existingClockIn = existing?.clockIn || ''
+  const existingClockOut = existing?.clockOut || existing?.time || ''
+
+  if (incomingClockIn) {
+    const existingIn = parseTime(existingClockIn)
+    const currentIn = parseTime(incomingClockIn)
+    if (!merged.clockIn || (currentIn !== null && existingIn !== null && currentIn < existingIn)) {
+      merged.clockIn = incomingClockIn
+    }
+  }
+
+  if (incomingClockOut) {
+    const existingOut = parseTime(existingClockOut)
+    const currentOut = parseTime(incomingClockOut)
+    if (!merged.clockOut || (currentOut !== null && existingOut !== null && currentOut > existingOut)) {
+      merged.clockOut = incomingClockOut
+    }
+  }
+
+  merged.time = merged.clockOut
+  return merged
+}
+
 // 合并记录并去重
 const mergeRecords = (existingRecords, newRecords) => {
   console.log('🔄 [记录合并] 开始合并记录 - 原有:', existingRecords.length, '新增:', newRecords.length)
-  // 使用Map按日期存储记录，同一天保留最晚的打卡时间
   const dateMap = new Map()
-  
-  // 先添加现有记录
-  existingRecords.forEach(record => {
+
+  const upsertRecord = (record) => {
     const date = parseDate(record.date)
-    if (date) {
-      const dateStr = formatDate(date)
-      if (!dateMap.has(dateStr)) {
-        dateMap.set(dateStr, record)
-      } else {
-        // 如果已有记录，比较时间，保留最晚的
-        const existing = dateMap.get(dateStr)
-        const existingTime = parseTime(existing.time)
-        const currentTime = parseTime(record.time)
-        
-        if (currentTime && existingTime && currentTime > existingTime) {
-          dateMap.set(dateStr, record)
-        } else if (currentTime && !existingTime) {
-          dateMap.set(dateStr, record)
-        }
-      }
-    } else {
+    if (!date) {
       console.warn('⚠️ [记录合并] 无法解析日期:', record.date)
+      return false
     }
-  })
-  
-  // 再添加新记录，如果日期已存在，比较时间保留最晚的
-  let newRecordsAdded = 0
-  let newRecordsSkipped = 0
-  newRecords.forEach(record => {
-    const date = parseDate(record.date)
-    if (date) {
-      const dateStr = formatDate(date)
-      if (!dateMap.has(dateStr)) {
-        dateMap.set(dateStr, record)
-        newRecordsAdded++
-      } else {
-        // 如果已有记录，比较时间，保留最晚的
-        const existing = dateMap.get(dateStr)
-        const existingTime = parseTime(existing.time)
-        const currentTime = parseTime(record.time)
-        
-        if (currentTime && existingTime && currentTime > existingTime) {
-          dateMap.set(dateStr, record)
-          newRecordsAdded++
-        } else if (currentTime && !existingTime) {
-          dateMap.set(dateStr, record)
-          newRecordsAdded++
-        } else {
-          newRecordsSkipped++
-        }
-      }
+
+    const dateStr = formatDate(date)
+    const normalized = {
+      ...record,
+      date: record.date,
+      clockIn: record.clockIn || '',
+      clockOut: record.clockOut || record.time || ''
+    }
+
+    if (!dateMap.has(dateStr)) {
+      dateMap.set(dateStr, normalized)
     } else {
-      console.warn('⚠️ [记录合并] 无法解析日期:', record.date)
-      newRecordsSkipped++
+      dateMap.set(dateStr, mergeRecordPair(dateMap.get(dateStr), normalized))
     }
-  })
-  
-  console.log('🔄 [记录合并] 合并结果 - 新增记录:', newRecordsAdded, '跳过记录:', newRecordsSkipped)
-  
-  // 转换为数组并排序（按日期）
+    return true
+  }
+
+  existingRecords.forEach((record) => upsertRecord(record))
+  newRecords.forEach((record) => upsertRecord(record))
+
   const result = Array.from(dateMap.values())
   result.sort((a, b) => {
     const dateA = parseDate(a.date)
@@ -295,20 +310,8 @@ const mergeRecords = (existingRecords, newRecords) => {
     if (!dateA || !dateB) return 0
     return dateA.getTime() - dateB.getTime()
   })
-  
-  return result
-}
 
-// 解析时间字符串为小时数（用于比较）
-const parseTime = (timeStr) => {
-  if (!timeStr) return null
-  const parts = timeStr.split(':')
-  if (parts.length >= 2) {
-    const hours = parseInt(parts[0])
-    const minutes = parseInt(parts[1])
-    return hours + minutes / 60
-  }
-  return null
+  return result
 }
 
 // 计算所有月份的统计数据
@@ -427,7 +430,7 @@ const calculateMonthStatistics = (year, month) => {
   const remainingWorkdays = getRemainingWorkdays(year, month, actualWorkedDays, customConfig.value)
   
   // 计算距离22小时还差多少
-  const targetHours = 22
+  const targetHours = dutyRules.value.subsidyMinHours ?? 22
   const remainingHours = Math.max(0, targetHours - totalOvertime)
   
   // 计算平均每天需要加班多少小时
@@ -528,7 +531,8 @@ const clearCache = () => {
       excludedWorkdays: [],
       excludedClockRecords: [],
       customClockRecords: [],
-      dutyWeekStarts: []
+      dutyWeekStarts: [],
+      dutyRules: null
     }
     
     // 重新初始化当前月份的统计数据，确保页面有内容显示
