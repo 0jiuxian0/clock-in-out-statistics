@@ -1,43 +1,58 @@
 <template>
   <div :class="['app', { 'dark-mode': isDarkMode }]">
-    <header class="header">
-      <h1>打卡统计计算器</h1>
-      <div class="header-actions">
+    <nav class="side-bar" aria-label="页面操作">
+      <div class="side-bar-brand">
+        <span class="action-icon" aria-hidden="true">⏱️</span>
+        <span class="action-label">打卡统计计算器</span>
+      </div>
+      <div class="side-bar-actions">
         <FileUpload compact :is-dark-mode="isDarkMode" @file-uploaded="handleFileUploaded" />
         <button
-          class="export-btn" 
+          class="side-action export-btn"
           @click="exportRecords"
-          :aria-label="'导出打卡记录'"
+          aria-label="导出打卡记录"
           title="导出打卡记录为Excel"
           :disabled="!rawRecords || rawRecords.length === 0"
         >
-          📥 导出记录
+          <span class="action-icon" aria-hidden="true">📥</span>
+          <span class="action-label">导出记录</span>
         </button>
         <button
           id="export-image-btn"
-          class="export-btn"
+          class="side-action export-btn"
           @click="exportImage"
-          :aria-label="'导出页面图片'"
+          aria-label="导出页面图片"
           :title="hasAnyRecords ? '将当前页面导出为图片' : '请先上传或录入打卡记录'"
           :disabled="isExporting || !hasAnyRecords"
         >
-          {{ isExporting ? '生成中…' : '📷 导出图片' }}
+          <span class="action-icon" aria-hidden="true">📷</span>
+          <span class="action-label">{{ isExporting ? '生成中…' : '导出图片' }}</span>
         </button>
         <button
-          class="delete-records-btn"
+          class="side-action delete-records-btn"
           @click="openDeleteModal"
           aria-label="删除打卡记录"
           title="按日期范围删除打卡记录"
         >
-          🗑️ 删除记录
-        </button>
-        <button class="theme-toggle" @click="toggleTheme" :aria-label="isDarkMode ? '切换到浅色模式' : '切换到深色模式'">
-          {{ isDarkMode ? '☀️' : '🌙' }}
+          <span class="action-icon" aria-hidden="true">🗑️</span>
+          <span class="action-label">删除记录</span>
         </button>
       </div>
-    </header>
+      <div class="side-bar-footer">
+        <button
+          class="side-action theme-toggle"
+          @click="toggleTheme"
+          :aria-label="isDarkMode ? '切换到浅色模式' : '切换到深色模式'"
+          :title="isDarkMode ? '切换到浅色模式' : '切换到深色模式'"
+        >
+          <span class="action-icon" aria-hidden="true">{{ isDarkMode ? '☀️' : '🌙' }}</span>
+          <span class="action-label">{{ isDarkMode ? '浅色模式' : '深色模式' }}</span>
+        </button>
+      </div>
+    </nav>
 
     <main class="main-content">
+      <h1 class="mobile-title">打卡统计计算器</h1>
       <div v-if="activeMonth" class="statistics-container">
         <MonthTabs
           :months="monthsData && monthsData.length > 0 
@@ -653,11 +668,14 @@ const exportImage = async () => {
       filename,
       // 跟随当前主题，深色模式使用深色背景，避免导出图片出现透明底
       backgroundColor: isDarkMode.value ? '#1a1a1a' : '#ffffff',
-      // 截图范围包含顶部按钮，克隆文档中恢复按钮文案，避免图片里出现「生成中…」
+      // 截图范围包含左侧悬浮栏，克隆文档中恢复按钮文案，避免图片里出现「生成中…」
       onClone: (clonedDocument) => {
+        const label = clonedDocument.querySelector('#export-image-btn .action-label')
+        if (label) {
+          label.textContent = '导出图片'
+        }
         const button = clonedDocument.getElementById('export-image-btn')
         if (button) {
-          button.textContent = '📷 导出图片'
           button.disabled = false
         }
       }

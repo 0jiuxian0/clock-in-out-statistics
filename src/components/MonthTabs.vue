@@ -75,11 +75,11 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
 
 .tab-button {
   flex: none;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.7rem;
   border: none;
   background: transparent;
   color: #666;
-  font-size: 1rem;
+  font-size: 0.88rem;
   cursor: pointer;
   border-radius: 6px 6px 0 0;
   transition: all 0.2s;

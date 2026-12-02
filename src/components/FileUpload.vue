@@ -9,10 +9,13 @@
     <input ref="fileInput" type="file" accept=".xlsx,.xls" @change="handleFileSelect" hidden />
     <button
       type="button"
-      :class="compact ? 'import-btn' : ['upload-area', { 'dark': isDarkMode }]"
+      :class="compact ? ['import-btn', 'side-action'] : ['upload-area', { 'dark': isDarkMode }]"
+      :title="compact ? '导入 Excel' : undefined"
+      :aria-label="compact ? '导入 Excel' : undefined"
       @click="fileInput.click()"
     >
-      <span class="upload-text">导入 Excel</span>
+      <span v-if="compact" class="action-icon" aria-hidden="true">📁</span>
+      <span :class="compact ? 'action-label' : 'upload-text'">导入 Excel</span>
       <span v-if="!compact" class="upload-hint">点击选择或拖拽 .xlsx / .xls 文件到此处</span>
     </button>
   </div>

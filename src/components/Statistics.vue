@@ -508,15 +508,16 @@ const handleCalendarMonthChange = (monthItem) => {
 
 .calendars-container {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+  /* 宽屏并排，窄于约 1000px 时自动改为单列，避免格子过窄截断时间徽章。 */
+  grid-template-columns: repeat(auto-fit, minmax(25rem, 1fr));
+  gap: 1.25rem;
 }
 
 .calendar-section {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 1rem;
+  padding: 1.25rem;
   min-width: 0;
 }
 
@@ -547,7 +548,7 @@ const handleCalendarMonthChange = (monthItem) => {
 
 .overview-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 1rem;
 }
