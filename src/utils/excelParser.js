@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx'
+import { parseTime } from './overtimeCalculator.js'
 
 /**
  * 解析Excel文件
@@ -94,6 +95,28 @@ function detectFormat(data) {
 }
 
 /**
+ * 从「假勤申请」文本中提取「加班晚到」审批小时数。
+ * 例：加班晚到（技术部）0.5小时（11/17 09:00 - 11/17 09:30）
+ * 同一个单元格可能包含多条审批，因此使用全局匹配；返回原文用于去重。
+ * @param {string} leaveText - 假勤申请原文
+ * @returns {Array<{ text: string, hours: number }>}
+ */
+function extractLateArrivalEntries(leaveText) {
+  if (!leaveText) {
+    return []
+  }
+
+  const entries = []
+  const pattern = /加班晚到[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*小时/g
+  let match = pattern.exec(leaveText)
+  while (match) {
+    entries.push({ text: match[0], hours: Number(match[1]) })
+    match = pattern.exec(leaveText)
+  }
+  return entries
+}
+
+/**
  * 解析打卡详情数据
  * @param {Array} detailData - 打卡详情原始数据
  * @returns {Array} 解析后的打卡记录
@@ -159,7 +182,13 @@ export function parseDetailData(detailData) {
     })
   }
   
-  console.log('📊 [Excel解析] 列索引 - 日期:', dateIndex, '打卡类型:', typeIndex, '实际打卡时间:', timeIndex)
+  // 「假勤申请」列用于读取「加班晚到」审批；旧模板没有该列时不影响打卡解析
+  const leaveIndex = headers.findIndex(h => {
+    if (!h) return false
+    return String(h).trim().includes('假勤申请')
+  })
+
+  console.log('📊 [Excel解析] 列索引 - 日期:', dateIndex, '打卡类型:', typeIndex, '实际打卡时间:', timeIndex, '假勤申请:', leaveIndex)
   if (timeIndex !== -1) {
     console.log('📊 [Excel解析] 实际打卡时间列名:', headers[timeIndex])
   }
@@ -171,6 +200,8 @@ export function parseDetailData(detailData) {
   
   // 解析数据行，按日期聚合上班/下班
   const dateMap = new Map()
+  // 每日「加班晚到」审批：date -> Map<审批原文, 小时数>，同一天上下班两行的重复审批只计一次
+  const lateArrivalMap = new Map()
   let processedCount = 0
   let skippedCount = 0
 
@@ -186,14 +217,27 @@ export function parseDetailData(detailData) {
       const minutes = totalMinutes % 60
       return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
     }
+    // 跨天打卡（如“次日00:02”）必须保留“次日”前缀，否则会被截断成“次日00:”
+    const nextDayMatch = text.match(/^次日\s*(\d{1,2}:\d{2})/)
+    if (nextDayMatch) {
+      return `次日${nextDayMatch[1]}`
+    }
     return text.length >= 5 ? text.substring(0, 5) : text
   }
 
-  const parseTimeValue = (timeStr) => {
-    if (!timeStr) return null
-    const parts = timeStr.split(':')
-    if (parts.length < 2) return null
-    return parseInt(parts[0], 10) + parseInt(parts[1], 10) / 60
+  const collectLateArrival = (date, leaveText) => {
+    const entries = extractLateArrivalEntries(leaveText)
+    if (entries.length === 0) {
+      return
+    }
+    const dateKey = String(date)
+    if (!lateArrivalMap.has(dateKey)) {
+      lateArrivalMap.set(dateKey, new Map())
+    }
+    const dayEntries = lateArrivalMap.get(dateKey)
+    entries.forEach(({ text, hours }) => {
+      dayEntries.set(text, hours)
+    })
   }
 
   const upsertDailyRecord = (date, patch) => {
@@ -208,9 +252,10 @@ export function parseDetailData(detailData) {
     const current = dateMap.get(dateKey)
     if ('clockIn' in patch) {
       if (patch.clockIn) {
-        const currentIn = parseTimeValue(current.clockIn)
-        const incomingIn = parseTimeValue(patch.clockIn)
-        if (!current.clockIn || (incomingIn !== null && currentIn !== null && incomingIn < currentIn)) {
+        const currentIn = parseTime(current.clockIn)
+        const incomingIn = parseTime(patch.clockIn)
+        // 同一文件内重复行：保留更早的有效时间，异常值允许被覆盖
+        if (!current.clockIn || (incomingIn !== null && (currentIn === null || incomingIn < currentIn))) {
           current.clockIn = patch.clockIn
         }
       } else if (!current.clockIn) {
@@ -219,9 +264,9 @@ export function parseDetailData(detailData) {
     }
     if ('clockOut' in patch) {
       if (patch.clockOut) {
-        const currentOut = parseTimeValue(current.clockOut)
-        const incomingOut = parseTimeValue(patch.clockOut)
-        if (!current.clockOut || (incomingOut !== null && currentOut !== null && incomingOut > currentOut)) {
+        const currentOut = parseTime(current.clockOut)
+        const incomingOut = parseTime(patch.clockOut)
+        if (!current.clockOut || (incomingOut !== null && (currentOut === null || incomingOut > currentOut))) {
           current.clockOut = patch.clockOut
         }
       } else if (!current.clockOut) {
@@ -240,10 +285,15 @@ export function parseDetailData(detailData) {
     const date = row[dateIndex]
     const type = String(row[typeIndex] || '').trim()
     const time = normalizeExcelTime(row[timeIndex])
+    const leaveText = leaveIndex === -1 ? '' : String(row[leaveIndex] || '').trim()
 
     if (!date) {
       skippedCount++
       continue
+    }
+
+    if (leaveText) {
+      collectLateArrival(date, leaveText)
     }
 
     const isClockIn = type.includes('上班') || type === '上班'
@@ -260,7 +310,17 @@ export function parseDetailData(detailData) {
     }
   }
 
-  const records = Array.from(dateMap.values())
+  // 汇总每日「加班晚到」审批小时数；仅用于月合计扣减，不影响当天毛加班时长
+  const records = Array.from(dateMap.values()).map((record) => {
+    const dayEntries = lateArrivalMap.get(String(record.date))
+    const lateArrivalHours = dayEntries
+      ? Array.from(dayEntries.values()).reduce((sum, hours) => sum + hours, 0)
+      : 0
+    return {
+      ...record,
+      lateArrivalHours
+    }
+  })
 
   console.log(`✅ [Excel解析] 解析完成 - 处理了 ${processedCount} 条打卡记录，跳过 ${skippedCount} 条`)
   console.log('📊 [Excel解析] 前3条记录详情:', records.slice(0, 3))

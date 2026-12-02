@@ -28,7 +28,10 @@
 
       <div class="stat-card" :class="{ 'dark': isDarkMode }">
         <div class="stat-label">{{ monthName ? '已加班时长' : '本月已加班时长' }}</div>
-        <div class="stat-value highlight">{{ statistics.totalOvertime.toFixed(1) }} 小时</div>
+        <div class="stat-value highlight">{{ netOvertime.toFixed(1) }} 小时</div>
+        <div v-if="lateArrivalHours > 0" class="stat-hint">
+          毛值 {{ statistics.totalOvertime.toFixed(1) }} 小时，晚到扣减 {{ lateArrivalHours.toFixed(1) }} 小时
+        </div>
       </div>
 
       <div class="stat-card" :class="{ 'dark': isDarkMode }">
@@ -94,7 +97,7 @@
 
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
         <h3 class="calendar-section-title">打卡记录设置</h3>
-        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）</p>
+        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）。「加班晚到」按 Excel 假勤申请逐日记录，只在月合计扣减，不改变当天毛时长。</p>
         <CalendarView
           :year="activeMonthYear"
           :month="activeMonthMonth"
@@ -128,13 +131,21 @@
           </div>
           <div class="clock-input-group">
             <label>下班时间（可选）：</label>
-            <input 
-              type="time" 
+            <input
+              type="time"
               v-model="clockInputClockOut"
               class="time-input"
               :class="{ 'dark': isDarkMode }"
               placeholder="如：20:30"
             />
+            <label class="next-day-toggle" :class="{ 'dark': isDarkMode }">
+              <input
+                type="checkbox"
+                v-model="clockInputNextDay"
+                :disabled="!clockInputClockOut"
+              />
+              次日下班（跨天）
+            </label>
             <p class="hint-small">留空下班时间则仅排除此日打卡记录，不计算值班时长</p>
           </div>
           <div class="modal-actions">
@@ -183,8 +194,17 @@ const showClockInputModal = ref(false)
 const clockInputDate = ref('')
 const clockInputClockIn = ref('')
 const clockInputClockOut = ref('')
+// 下班时间是否属于次日（跨天），保存时还原为“次日HH:MM”
+const clockInputNextDay = ref(false)
 
 const dutyRules = computed(() => getDutyRules(props.customConfig))
+
+// 月合计展示净时长（已扣加班晚到）；兼容旧缓存缺少 netOvertime 的情况
+const lateArrivalHours = computed(() => Number(props.statistics?.lateArrivalHours) || 0)
+const netOvertime = computed(() => {
+  const value = props.statistics?.netOvertime
+  return typeof value === 'number' ? value : (Number(props.statistics?.totalOvertime) || 0)
+})
 
 // 日历显示的月份（从activeMonth获取，如果没有则使用当前月份）
 const activeMonthYear = computed(() => {
@@ -233,9 +253,13 @@ const getClockRecordForDate = (date) => {
 
 const openClockInputModal = (date) => {
   const record = getClockRecordForDate(date)
+  const clockOut = record.clockOut || ''
+  const isNextDay = clockOut.startsWith('次日')
   clockInputDate.value = date
   clockInputClockIn.value = record.clockIn
-  clockInputClockOut.value = record.clockOut
+  // time 输入框只接受 HH:MM，跨天信息用复选框单独保存
+  clockInputClockOut.value = isNextDay ? clockOut.replace(/^次日\s*/, '') : clockOut
+  clockInputNextDay.value = isNextDay
   showClockInputModal.value = true
 }
 
@@ -373,12 +397,15 @@ const closeClockInputModal = () => {
   clockInputDate.value = ''
   clockInputClockIn.value = ''
   clockInputClockOut.value = ''
+  clockInputNextDay.value = false
 }
 
 const confirmClockInput = () => {
   const date = clockInputDate.value
   const clockIn = clockInputClockIn.value.trim()
-  const clockOut = clockInputClockOut.value.trim()
+  const rawClockOut = clockInputClockOut.value.trim()
+  // 跨天记录统一保存为“次日HH:MM”，与 Excel 导入格式保持一致
+  const clockOut = rawClockOut && clockInputNextDay.value ? `次日${rawClockOut}` : rawClockOut
   const excludedClockRecords = props.customConfig?.excludedClockRecords || []
   const customClockRecords = props.customConfig?.customClockRecords || []
 
@@ -871,6 +898,25 @@ const handleCalendarMonthChange = (monthItem) => {
   font-size: 0.85rem;
   color: #999;
   margin-top: 0.5rem;
+}
+
+/* 次日下班复选框：沿用 label 样式，但改为行内显示 */
+.clock-input-group .next-day-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  font-weight: normal;
+  color: #666;
+}
+
+.clock-input-group .next-day-toggle input {
+  margin: 0;
+}
+
+.modal-content.dark .clock-input-group .next-day-toggle {
+  color: #aaa;
 }
 
 .modal-content.dark .hint-small {

@@ -54,8 +54,10 @@
             :isDarkMode="isDarkMode"
           />
           
-          <SubsidyPreview 
-            :totalOvertime="currentMonthStats.totalOvertime"
+          <SubsidyPreview
+            :totalOvertime="currentMonthStats.netOvertime"
+            :lateArrivalHours="currentMonthStats.lateArrivalHours"
+            :grossOvertime="currentMonthStats.totalOvertime"
             :duty-rules="dutyRules"
             :isDarkMode="isDarkMode"
           />
@@ -73,7 +75,7 @@ import SubsidyPreview from './components/SubsidyPreview.vue'
 import MonthTabs from './components/MonthTabs.vue'
 import { parseExcel, parseDetailData } from './utils/excelParser.js'
 import { exportToExcel } from './utils/excelExporter.js'
-import { processClockRecords, calculateTotalOvertime, parseTime } from './utils/overtimeCalculator.js'
+import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival, parseTime } from './utils/overtimeCalculator.js'
 import { getRemainingWorkdays, getTotalWorkdaysInMonth, getWorkdaysInMonth, parseDate } from './utils/workdayCalculator.js'
 import { detectMonths, formatMonthName } from './utils/monthDetector.js'
 import { formatDate } from './utils/holidays.js'
@@ -205,6 +207,27 @@ onMounted(() => {
     // 如果没有保存的数据，默认显示当前月份
     activeMonth.value = { year: currentYear, month: currentMonth }
   }
+
+  // 读取旧缓存后按当前规则重算一次，确保跨天打卡、加班晚到等改动对已保存数据生效
+  const savedActiveMonth = activeMonth.value
+  processedRecords.value = processClockRecords(rawRecords.value, customConfig.value)
+  // 保留缓存里已有的月份（可能含仅自定义记录的月份），再与打卡记录识别出的月份合并
+  const monthMap = new Map()
+  monthsData.value.forEach(({ year, month }) => {
+    monthMap.set(`${year}-${month}`, { year, month })
+  })
+  detectMonths(rawRecords.value).forEach(({ year, month }) => {
+    monthMap.set(`${year}-${month}`, { year, month })
+  })
+  monthsData.value = Array.from(monthMap.values())
+    .sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month))
+    .map(({ year, month }) => ({
+      year,
+      month,
+      stats: calculateMonthStatistics(year, month)
+    }))
+  activeMonth.value = savedActiveMonth
+  saveToLocalStorage()
 })
 
 // 切换主题
@@ -248,7 +271,12 @@ const mergeRecordPair = (existing, incoming) => {
   const merged = {
     date: existing?.date || incoming?.date,
     clockIn: existing?.clockIn || incoming?.clockIn || '',
-    clockOut: existing?.clockOut || existing?.time || incoming?.clockOut || incoming?.time || ''
+    clockOut: existing?.clockOut || existing?.time || incoming?.clockOut || incoming?.time || '',
+    // 同一天重复上传时，加班晚到审批只保留较大值，避免重复扣减
+    lateArrivalHours: Math.max(
+      Number(existing?.lateArrivalHours) || 0,
+      Number(incoming?.lateArrivalHours) || 0
+    )
   }
 
   const incomingClockIn = incoming?.clockIn || ''
@@ -259,7 +287,8 @@ const mergeRecordPair = (existing, incoming) => {
   if (incomingClockIn) {
     const existingIn = parseTime(existingClockIn)
     const currentIn = parseTime(incomingClockIn)
-    if (!merged.clockIn || (currentIn !== null && existingIn !== null && currentIn < existingIn)) {
+    // 旧缓存里的异常时间（如被截断的“次日00:”）允许被新的有效值覆盖
+    if (!merged.clockIn || (currentIn !== null && (existingIn === null || currentIn < existingIn))) {
       merged.clockIn = incomingClockIn
     }
   }
@@ -267,7 +296,7 @@ const mergeRecordPair = (existing, incoming) => {
   if (incomingClockOut) {
     const existingOut = parseTime(existingClockOut)
     const currentOut = parseTime(incomingClockOut)
-    if (!merged.clockOut || (currentOut !== null && existingOut !== null && currentOut > existingOut)) {
+    if (!merged.clockOut || (currentOut !== null && (existingOut === null || currentOut > existingOut))) {
       merged.clockOut = incomingClockOut
     }
   }
@@ -393,9 +422,12 @@ const calculateMonthStatistics = (year, month) => {
   console.log(`📊 [月份统计] 开始计算 ${year}年${month}月的统计数据`)
   console.log(`📊 [月份统计] 处理后的记录数: ${processedRecords.value.length}`)
   
-  // 计算该月的加班时长
+  // 计算该月的加班时长（毛值）和「加班晚到」扣减
   const totalOvertime = calculateTotalOvertime(processedRecords.value, year, month)
-  console.log(`📊 [月份统计] ${year}年${month}月 - 总加班时长: ${totalOvertime}小时`)
+  const lateArrivalHours = calculateTotalLateArrival(processedRecords.value, year, month)
+  // 月合计按净时长参与补贴档位和剩余时长计算；每日展示仍使用毛值
+  const netOvertime = Math.max(0, totalOvertime - lateArrivalHours)
+  console.log(`📊 [月份统计] ${year}年${month}月 - 毛加班时长: ${totalOvertime}小时，加班晚到: ${lateArrivalHours}小时，净时长: ${netOvertime}小时`)
   
   // 计算实际上班天数（有打卡记录的日期，即使缺卡也算）
   const actualWorkedDays = processedRecords.value.filter(r => {
@@ -433,15 +465,17 @@ const calculateMonthStatistics = (year, month) => {
   // 计算剩余工作日
   const remainingWorkdays = getRemainingWorkdays(year, month, actualWorkedDays, customConfig.value)
   
-  // 计算距离22小时还差多少
+  // 计算距离22小时还差多少（按扣减加班晚到后的净时长）
   const targetHours = dutyRules.value.subsidyMinHours ?? 22
-  const remainingHours = Math.max(0, targetHours - totalOvertime)
-  
+  const remainingHours = Math.max(0, targetHours - netOvertime)
+
   // 计算平均每天需要加班多少小时
   const avgHoursPerDay = remainingWorkdays > 0 ? (remainingHours / remainingWorkdays) : 0
 
   return {
-    totalOvertime,
+    totalOvertime, // 毛加班时长（每日展示口径）
+    lateArrivalHours, // 当月加班晚到审批合计（仅月合计扣减）
+    netOvertime, // 扣减加班晚到后的月合计，用于补贴和剩余时长
     actualWorkedDays, // 实际上班天数（有打卡记录的天数）
     totalWorkdays, // 总工作日数
     pastWorkdays: pastWorkdaysCount, // 已过去的工作日数

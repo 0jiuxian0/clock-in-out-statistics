@@ -12,8 +12,12 @@
       </div>
       <div class="subsidy-details">
         <div class="detail-item">
-          <span class="detail-label">累计值班时长：</span>
+          <span class="detail-label">累计值班时长{{ lateArrivalHours > 0 ? '（已扣晚到）' : '' }}：</span>
           <span class="detail-value">{{ subsidy.totalHours.toFixed(1) }} 小时</span>
+        </div>
+        <div v-if="lateArrivalHours > 0" class="detail-item">
+          <span class="detail-label">加班晚到扣减：</span>
+          <span class="detail-value">−{{ lateArrivalHours.toFixed(1) }} 小时（毛值 {{ grossOvertime.toFixed(1) }} 小时）</span>
         </div>
         <div class="detail-item">
           <span class="detail-label">补贴标准：</span>
@@ -59,6 +63,9 @@ import { getDutyRules } from '../utils/dutyRules.js'
 
 const props = defineProps({
   totalOvertime: Number,
+  // 已扣减的加班晚到时长与扣减前毛值，用于展示月合计的构成
+  lateArrivalHours: Number,
+  grossOvertime: Number,
   dutyRules: Object,
   isDarkMode: Boolean
 })
@@ -67,6 +74,8 @@ const effectiveRules = computed(() => props.dutyRules || getDutyRules({}))
 const minHours = computed(() => effectiveRules.value.subsidyMinHours ?? 22)
 const subsidy = computed(() => calculateSubsidy(props.totalOvertime, effectiveRules.value))
 const tiers = computed(() => getSubsidyTiers(effectiveRules.value))
+const lateArrivalHours = computed(() => Number(props.lateArrivalHours) || 0)
+const grossOvertime = computed(() => Number(props.grossOvertime) || 0)
 
 const isInTier = (hours, tier) => {
   return hours >= tier.min && hours < tier.max

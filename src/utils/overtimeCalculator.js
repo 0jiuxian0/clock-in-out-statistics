@@ -6,22 +6,30 @@ import { getDutyRules, parseRuleTime } from './dutyRules.js'
 
 /**
  * 解析时间字符串为小时数
- * @param {string} timeStr - 时间字符串，如 "20:09" 或 "20:09:00"
- * @returns {number|null} 小时数（24小时制）
+ * 支持跨天写法：“次日00:02” 按 24:02 计算，便于与当天 19:00 起算的值班时长直接相减
+ * @param {string} timeStr - 时间字符串，如 "20:09"、"20:09:00" 或 "次日00:02"
+ * @returns {number|null} 小时数（24小时制，跨天时大于 24）
  */
 export function parseTime(timeStr) {
   if (!timeStr) {
     return null
   }
 
-  const parts = String(timeStr).split(':')
+  let text = String(timeStr).trim()
+  let dayOffset = 0
+  if (text.startsWith('次日')) {
+    dayOffset = 24
+    text = text.slice(2).trim()
+  }
+
+  const parts = text.split(':')
   if (parts.length >= 2) {
     const hours = parseInt(parts[0], 10)
     const minutes = parseInt(parts[1], 10)
     if (Number.isNaN(hours) || Number.isNaN(minutes)) {
       return null
     }
-    return hours + minutes / 60
+    return dayOffset + hours + minutes / 60
   }
 
   return null
@@ -144,6 +152,7 @@ function buildProcessedRecord({
   originalDate,
   clockIn,
   clockOut,
+  lateArrivalHours = 0,
   customConfig,
   isCustom = false
 }) {
@@ -160,6 +169,8 @@ function buildProcessedRecord({
     clockOut,
     clockTime: clockOut,
     overtimeHours,
+    // 当天「加班晚到」审批小时数：只参与月合计扣减，不改变当天毛加班时长
+    lateArrivalHours: Math.max(0, Number(lateArrivalHours) || 0),
     isNonWorkday,
     hasClockRecord: true,
     isCustom
@@ -169,15 +180,19 @@ function buildProcessedRecord({
 function mergeRecordFields(existing, incoming) {
   const next = {
     clockIn: existing.clockIn || '',
-    clockOut: existing.clockOut || existing.clockTime || ''
+    clockOut: existing.clockOut || existing.clockTime || '',
+    // 同一天重复导入时取较大值，避免同一审批被重复叠加
+    lateArrivalHours: Math.max(
+      Number(existing.lateArrivalHours) || 0,
+      Number(incoming.lateArrivalHours) || 0
+    )
   }
 
   if (incoming.clockIn) {
     const existingIn = parseTime(next.clockIn)
     const incomingIn = parseTime(incoming.clockIn)
-    if (!next.clockIn || (incomingIn !== null && existingIn !== null && incomingIn < existingIn)) {
-      next.clockIn = incoming.clockIn
-    } else if (!next.clockIn) {
+    // 旧缓存里的异常时间允许被新的有效值覆盖
+    if (!next.clockIn || (incomingIn !== null && (existingIn === null || incomingIn < existingIn))) {
       next.clockIn = incoming.clockIn
     }
   }
@@ -185,9 +200,7 @@ function mergeRecordFields(existing, incoming) {
   if (incoming.clockOut) {
     const existingOut = parseTime(next.clockOut)
     const incomingOut = parseTime(incoming.clockOut)
-    if (!next.clockOut || (incomingOut !== null && existingOut !== null && incomingOut > existingOut)) {
-      next.clockOut = incoming.clockOut
-    } else if (!next.clockOut) {
+    if (!next.clockOut || (incomingOut !== null && (existingOut === null || incomingOut > existingOut))) {
       next.clockOut = incoming.clockOut
     }
   }
@@ -248,13 +261,31 @@ export function processClockRecords(records, customConfig = {}) {
     }
 
     if (dateMap.has(dateStr) && dateMap.get(dateStr).isCustom) {
+      // 自定义打卡只覆盖上下班时间，Excel「假勤申请」里的加班晚到审批仍按原始记录保留
+      const customRecord = dateMap.get(dateStr)
+      const lateArrivalHours = Math.max(
+        Number(customRecord.lateArrivalHours) || 0,
+        Number(record.lateArrivalHours) || 0
+      )
+      if (lateArrivalHours !== customRecord.lateArrivalHours) {
+        dateMap.set(dateStr, buildProcessedRecord({
+          dateStr,
+          originalDate: customRecord.originalDate,
+          clockIn: customRecord.clockIn,
+          clockOut: customRecord.clockOut,
+          lateArrivalHours,
+          customConfig,
+          isCustom: true
+        }))
+      }
       skippedCount++
       return
     }
 
     const incoming = {
       clockIn: record.clockIn || '',
-      clockOut: record.clockOut || record.time || ''
+      clockOut: record.clockOut || record.time || '',
+      lateArrivalHours: record.lateArrivalHours || 0
     }
 
     if (!dateMap.has(dateStr)) {
@@ -265,6 +296,7 @@ export function processClockRecords(records, customConfig = {}) {
           originalDate: record.date,
           clockIn: incoming.clockIn,
           clockOut: incoming.clockOut,
+          lateArrivalHours: incoming.lateArrivalHours,
           customConfig,
           isCustom: false
         })
@@ -280,6 +312,7 @@ export function processClockRecords(records, customConfig = {}) {
           originalDate: existing.originalDate,
           clockIn: merged.clockIn,
           clockOut: merged.clockOut,
+          lateArrivalHours: merged.lateArrivalHours,
           customConfig,
           isCustom: false
         })
@@ -293,7 +326,7 @@ export function processClockRecords(records, customConfig = {}) {
 }
 
 /**
- * 计算当月总值班时长
+ * 计算当月总值班时长（毛值，未扣「加班晚到」）
  */
 export function calculateTotalOvertime(processedRecords, year, month) {
   let total = 0
@@ -310,4 +343,30 @@ export function calculateTotalOvertime(processedRecords, year, month) {
   })
 
   return total
+}
+
+/**
+ * 计算当月「加班晚到」审批合计小时数。
+ * 该值只在月合计统计时扣减，不改变每日毛值班时长。
+ * @param {Array} processedRecords - 处理后的打卡记录
+ * @param {number} year - 年份
+ * @param {number} month - 月份（1-12）
+ * @returns {number} 当月加班晚到小时数
+ */
+export function calculateTotalLateArrival(processedRecords, year, month) {
+  let total = 0
+
+  processedRecords.forEach((record) => {
+    if (!record.date) {
+      return
+    }
+
+    const date = new Date(record.date + 'T00:00:00')
+    if (date.getFullYear() === year && date.getMonth() + 1 === month) {
+      total += Number(record.lateArrivalHours) || 0
+    }
+  })
+
+  // 审批时长通常是 0.5 的整数倍，这里避免浮点累加出现 0.999999 之类误差
+  return Math.round(total * 100) / 100
 }

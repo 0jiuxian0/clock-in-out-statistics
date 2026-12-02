@@ -188,12 +188,18 @@ const getDayBadgeClass = (day) => {
   return 'badge-time'
 }
 
+// 获取当天的“加班晚到”审批小时数（仅参与月合计扣减，不改变当天毛时长）
+const getLateArrivalHours = (dateStr) => {
+  const processedRecord = (props.processedRecords || []).find((r) => r.date === dateStr)
+  return Number(processedRecord?.lateArrivalHours) || 0
+}
+
 // 获取日期提示
 const getDayTooltip = (day) => {
   if (!day) return ''
-  
+
   const dateStr = formatDate(day)
-  
+
   if (props.mode === 'workday') {
     const state = getWorkdayState(dateStr, props.customConfig || {})
     const nextState = getNextWorkdayState(state)
@@ -206,6 +212,12 @@ const getDayTooltip = (day) => {
   } else {
     const excludedClockRecords = props.customConfig?.excludedClockRecords || []
     const customClockRecords = props.customConfig?.customClockRecords || []
+    const dayOvertime = getOvertimeHours(day)
+    const overtimeTip = dayOvertime > 0 ? `；当天值班 ${dayOvertime.toFixed(1)} 小时` : ''
+    const lateArrivalHours = getLateArrivalHours(dateStr)
+    const lateArrivalTip = lateArrivalHours > 0
+      ? `；加班晚到 ${lateArrivalHours.toFixed(1)} 小时（月合计扣减）`
+      : ''
 
     if (getWorkdayState(dateStr, props.customConfig || {}) === 'excluded') {
       return '该日已在工作日设置中标记为已排除，打卡记录不计入值班时长'
@@ -217,15 +229,15 @@ const getDayTooltip = (day) => {
 
     const times = getRecordTimes(dateStr)
     if (times && !isWorkday(dateStr, props.customConfig || {}) && times.clockOut && !times.clockIn) {
-      return '非工作日缺少上班时间，请手动补全后才会计入值班时长'
+      return '非工作日缺少上班时间，请手动补全后才会计入值班时长' + overtimeTip + lateArrivalTip
     }
 
     if (customClockRecords.some(r => r.date === dateStr)) {
-      return '点击编辑：修改自定义打卡记录'
+      return '点击编辑：修改自定义打卡记录' + overtimeTip + lateArrivalTip
     } else if (hasOriginalClockRecord(day)) {
-      return '点击编辑：修改或排除此日打卡记录'
+      return '点击编辑：修改或排除此日打卡记录' + overtimeTip + lateArrivalTip
     } else {
-      return '点击添加：添加自定义打卡记录'
+      return '点击添加：添加自定义打卡记录' + overtimeTip + lateArrivalTip
     }
   }
 }
@@ -331,7 +343,12 @@ const isDutyWeekDay = (day) => {
 
 const formatBadgeTime = (timeStr) => {
   if (!timeStr) return ''
-  return String(timeStr).substring(0, 5)
+  const text = String(timeStr).trim()
+  // 跨天时间保留“次日”标记，不能按前 5 个字符截断
+  if (text.startsWith('次日')) {
+    return text
+  }
+  return text.length >= 5 ? text.substring(0, 5) : text
 }
 
 const getRecordTimes = (dateStr) => {

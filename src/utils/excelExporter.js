@@ -16,17 +16,19 @@ export function exportToExcel(records, filename = '打卡记录') {
   // 创建打卡详情数据
   const detailData = []
   
-  // 表头
-  detailData.push(['日期', '打卡类型', '实际打卡时间'])
-  
+  // 表头（假勤申请列用于导出/再导入时保留「加班晚到」审批）
+  detailData.push(['日期', '打卡类型', '实际打卡时间', '假勤申请'])
+
   records.forEach(record => {
     const clockIn = record.clockIn || ''
     const clockOut = record.clockOut || record.time || ''
+    const lateArrivalHours = Number(record.lateArrivalHours) || 0
+    const leaveText = lateArrivalHours > 0 ? `加班晚到 ${lateArrivalHours}小时` : ''
     if (clockIn) {
-      detailData.push([record.date || '', '上班', clockIn])
+      detailData.push([record.date || '', '上班', clockIn, leaveText])
     }
     if (clockOut) {
-      detailData.push([record.date || '', '下班', clockOut])
+      detailData.push([record.date || '', '下班', clockOut, leaveText])
     }
   })
 
@@ -46,7 +48,7 @@ export function exportToExcel(records, filename = '打卡记录') {
   
   // 设置列宽
   overviewSheet['!cols'] = [{ wch: 15 }, { wch: 30 }]
-  detailSheet['!cols'] = [{ wch: 20 }, { wch: 15 }, { wch: 20 }]
+  detailSheet['!cols'] = [{ wch: 20 }, { wch: 15 }, { wch: 20 }, { wch: 24 }]
   
   // 添加工作表到工作簿
   XLSX.utils.book_append_sheet(workbook, overviewSheet, '概况统计与打卡明细')
