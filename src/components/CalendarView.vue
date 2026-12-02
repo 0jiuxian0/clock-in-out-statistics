@@ -714,20 +714,36 @@ const getDayStyle = (day) => {
   border-color: #fdd835;
 }
 
-.calendar-day.duty-week-day {
-  box-shadow: inset 0 0 0 2px #ff9800;
+/*
+ * 值班周/已排除标记改用绝对定位的伪元素描边，而不是 inset box-shadow：
+ * html2canvas 1.4.1 渲染 inset 阴影时会整块填充，导出图片里会变成很粗的色块。
+ * 伪元素描边在页面和导出图片中都是 2px，表现一致。
+ */
+.calendar-day.duty-week-day::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid #ff9800;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
-.calendar-view.dark .calendar-day.duty-week-day {
-  box-shadow: inset 0 0 0 2px #ffb74d;
+.calendar-view.dark .calendar-day.duty-week-day::before {
+  border-color: #ffb74d;
 }
 
-.calendar-day.workday-excluded-from-stats {
-  box-shadow: inset 0 0 0 2px #f44336;
+/* 同时命中值班周与已排除时，红框覆盖橙框（::after 绘制在 ::before 之上） */
+.calendar-day.workday-excluded-from-stats::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid #f44336;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
-.calendar-view.dark .calendar-day.workday-excluded-from-stats {
-  box-shadow: inset 0 0 0 2px #e57373;
+.calendar-view.dark .calendar-day.workday-excluded-from-stats::after {
+  border-color: #e57373;
 }
 
 /* 自定义记录指示器（右上角图标） */
