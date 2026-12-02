@@ -1,18 +1,33 @@
 <template>
-  <nav class="month-tabs" aria-label="选择统计月份">
-    <div ref="tabsContainer" class="tabs-container">
+  <nav class="month-tabs" aria-label="选择统计年月">
+    <div class="year-tabs-container" aria-label="选择年份">
+      <button
+        v-for="year in visibleYears"
+        :key="year"
+        class="year-tab"
+        :class="{
+          'active': isActiveYear(year),
+          'dark': isDarkMode
+        }"
+        :aria-current="isActiveYear(year) ? 'true' : undefined"
+        @click="selectYear(year)"
+      >
+        {{ year }}年
+      </button>
+    </div>
+    <div ref="tabsContainer" class="tabs-container" aria-label="选择月份">
       <button
         v-for="monthItem in visibleMonths"
         :key="`${monthItem.year}-${monthItem.month}`"
         class="tab-button"
-        :class="{ 
+        :class="{
           'active': isActive(monthItem),
           'dark': isDarkMode
         }"
         :aria-current="isActive(monthItem) ? 'true' : undefined"
-        @click="$emit('month-change', monthItem)"
+        @click="selectMonth(monthItem)"
       >
-        {{ formatMonthName(monthItem.year, monthItem.month) }}
+        {{ monthItem.month }}月
       </button>
     </div>
   </nav>
@@ -20,7 +35,6 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { formatMonthName } from '../utils/monthDetector.js'
 
 const props = defineProps({
   months: Array,
@@ -28,19 +42,73 @@ const props = defineProps({
   isDarkMode: Boolean
 })
 
-defineEmits(['month-change'])
+const emit = defineEmits(['month-change'])
 
 const isActive = (monthItem) => {
-  return props.activeMonth && 
-         props.activeMonth.year === monthItem.year && 
+  return props.activeMonth &&
+         props.activeMonth.year === monthItem.year &&
          props.activeMonth.month === monthItem.month
 }
 
-// 通过日历箭头切到未导入的月份时，月份栏也显示并选中该月。
-const visibleMonths = computed(() => {
-  if (!props.activeMonth || props.months.some(isActive)) return props.months
-  return [...props.months, props.activeMonth].sort((a, b) => a.year - b.year || a.month - b.month)
+const isActiveYear = (year) => props.activeMonth?.year === year
+
+// 有数据的月份，按年月升序；年份与月份标签都只从这里派生。
+const sortedMonths = computed(() => {
+  return [...(props.months || [])].sort((a, b) => a.year - b.year || a.month - b.month)
 })
+
+// 当前年份以选中的月份为准；没有选中月份时回退到最近一个有数据的年份。
+const activeYear = computed(() => {
+  if (props.activeMonth) return props.activeMonth.year
+  return sortedMonths.value.length ? sortedMonths.value[sortedMonths.value.length - 1].year : null
+})
+
+// 年份只显示有数据的年份；日历可切到无数据月份，此时保留其年份以显示当前位置。
+const visibleYears = computed(() => {
+  const years = [...new Set(sortedMonths.value.map((m) => m.year))]
+  if (activeYear.value !== null && !years.includes(activeYear.value)) {
+    years.push(activeYear.value)
+  }
+  return years.sort((a, b) => a - b)
+})
+
+// 月份只显示当前年份下有数据的月份；同样保留日历切入的无数据月份。
+const visibleMonths = computed(() => {
+  if (activeYear.value === null) return []
+
+  const months = sortedMonths.value
+    .filter((m) => m.year === activeYear.value)
+    .map((m) => m.month)
+
+  if (props.activeMonth?.year === activeYear.value && !months.includes(props.activeMonth.month)) {
+    months.push(props.activeMonth.month)
+  }
+
+  return [...new Set(months)]
+    .sort((a, b) => a - b)
+    .map((month) => ({ year: activeYear.value, month }))
+})
+
+// 切换年份时优先停留相同月份；该年没有这个月则取其后最近的月份，再否则取最后一个月。
+const selectYear = (year) => {
+  if (year === activeYear.value) return
+
+  const months = sortedMonths.value
+    .filter((m) => m.year === year)
+    .map((m) => m.month)
+  if (!months.length) return
+
+  const currentMonth = props.activeMonth?.month
+  const targetMonth = months.includes(currentMonth)
+    ? currentMonth
+    : months.find((month) => month > currentMonth) ?? months[months.length - 1]
+
+  emit('month-change', { year, month: targetMonth })
+}
+
+const selectMonth = (monthItem) => {
+  emit('month-change', monthItem)
+}
 
 const tabsContainer = ref(null)
 
@@ -65,12 +133,57 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
   background: var(--bg-color);
 }
 
+/* 第一行只放年份，第二行放该年份下有数据的月份。 */
+.year-tabs-container {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding: 0.25rem 0.25rem 0.15rem;
+}
+
 .tabs-container {
   display: flex;
   gap: 0.5rem;
   overflow-x: auto;
   border-bottom: 2px solid var(--border-color);
   padding: 0.25rem 0.25rem 0.5rem;
+}
+
+.year-tab {
+  flex: none;
+  padding: 0.3rem 0.65rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #666;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.year-tab:hover {
+  background: #f5f5f5;
+  color: #333;
+}
+
+.year-tab.dark {
+  color: #aaa;
+}
+
+.year-tab.dark:hover {
+  background: #333;
+  color: #e0e0e0;
+}
+
+.year-tab.active {
+  color: #4a90e2;
+  background: #f0f7ff;
+}
+
+.year-tab.active.dark {
+  color: #6a9bd8;
+  background: #1a2332;
 }
 
 .tab-button {
@@ -130,6 +243,9 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
   .tab-button {
     font-size: 0.9rem;
   }
+
+  .year-tab {
+    font-size: 0.85rem;
+  }
 }
 </style>
-
