@@ -97,7 +97,7 @@
 
       <div class="calendar-section" :class="{ 'dark': isDarkMode }">
         <h3 class="calendar-section-title">打卡记录设置</h3>
-        <p class="calendar-section-hint">点击日期添加/排除打卡记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）。「加班晚到」按 Excel 假勤申请逐日记录，只在月合计扣减，不改变当天毛时长。</p>
+        <p class="calendar-section-hint">点击日期添加/排除打卡记录，右键删除当天记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）。「加班晚到」按 Excel 假勤申请逐日记录，只在月合计扣减，不改变当天毛时长。</p>
         <CalendarView
           :year="activeMonthYear"
           :month="activeMonthMonth"
@@ -106,6 +106,7 @@
           :processed-records="processedRecords"
           :is-dark-mode="isDarkMode"
           @date-click="handleClockDateClick"
+          @date-contextmenu="handleClockDateContextMenu"
           @month-change="handleCalendarMonthChange"
         />
       </div>
@@ -187,7 +188,7 @@ const props = defineProps({
   isDarkMode: Boolean
 })
 
-const emit = defineEmits(['update-custom-config', 'month-change'])
+const emit = defineEmits(['update-custom-config', 'delete-records', 'month-change'])
 
 // 打卡记录输入模态框
 const showClockInputModal = ref(false)
@@ -389,6 +390,23 @@ const handleClockDateClick = ({ date }) => {
   }
 
   openClockInputModal(date)
+}
+
+// 处理打卡记录日历右键：确认后删除当天记录（由 App 统一执行删除与统计刷新）
+const handleClockDateContextMenu = ({ date }) => {
+  const excluded = (props.customConfig?.excludedClockRecords || []).includes(date)
+  const hasCustom = (props.customConfig?.customClockRecords || []).some((record) => record.date === date)
+  const record = getClockRecordForDate(date)
+  const hasRecord = excluded || hasCustom || Boolean(record.clockIn) || Boolean(record.clockOut)
+
+  // 当天没有任何可删除的记录时不做处理
+  if (!hasRecord) {
+    return
+  }
+
+  if (confirm(`确定删除 ${date} 的打卡记录吗？此操作不可撤销。`)) {
+    emit('delete-records', { start: date, end: date })
+  }
 }
 
 // 关闭打卡记录输入模态框

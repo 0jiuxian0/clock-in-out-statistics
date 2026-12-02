@@ -12,13 +12,13 @@
         >
           📥 导出记录
         </button>
-        <button 
-          class="clear-cache-btn" 
-          @click="clearCache"
-          :aria-label="'清除缓存数据'"
-          title="清除缓存数据"
+        <button
+          class="delete-records-btn"
+          @click="openDeleteModal"
+          aria-label="删除打卡记录"
+          title="按日期范围删除打卡记录"
         >
-          🗑️ 清除缓存
+          🗑️ 删除记录
         </button>
         <button class="theme-toggle" @click="toggleTheme" :aria-label="isDarkMode ? '切换到浅色模式' : '切换到深色模式'">
           {{ isDarkMode ? '☀️' : '🌙' }}
@@ -50,6 +50,7 @@
             :processed-records="processedRecords"
             :active-month="activeMonth"
             @update-custom-config="updateCustomConfig"
+            @delete-records="handleDeleteRecordsRequest"
             @month-change="handleMonthChange"
             :isDarkMode="isDarkMode"
           />
@@ -64,6 +65,40 @@
         </div>
       </div>
     </main>
+
+    <!-- 按日期范围删除打卡记录 -->
+    <div v-if="showDeleteModal" class="delete-modal-overlay" @click="closeDeleteModal">
+      <div class="delete-modal" :class="{ 'dark': isDarkMode }" @click.stop>
+        <div class="delete-modal-header">
+          <h3>删除打卡记录</h3>
+          <button class="delete-modal-close" @click="closeDeleteModal">×</button>
+        </div>
+        <div class="delete-modal-body">
+          <p class="delete-hint">
+            选择要删除的日期范围（含首尾两天，最小 1 天）。该范围内的导入记录、自定义记录和排除设置都会被删除，且不可撤销。重新导入包含这些日期的 Excel 后可恢复。
+          </p>
+          <div class="delete-range">
+            <label>
+              开始日期
+              <input type="date" v-model="deleteStartDate" :class="{ 'dark': isDarkMode }" @change="deleteError = ''" />
+            </label>
+            <label>
+              结束日期
+              <input type="date" v-model="deleteEndDate" :class="{ 'dark': isDarkMode }" @change="deleteError = ''" />
+            </label>
+          </div>
+          <p v-if="deleteError" class="delete-error">{{ deleteError }}</p>
+          <div class="delete-modal-actions">
+            <button class="btn-secondary" :class="{ 'dark': isDarkMode }" @click="closeDeleteModal">
+              取消
+            </button>
+            <button class="btn-danger" @click="confirmDeleteRange">
+              删除记录
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -75,7 +110,7 @@ import SubsidyPreview from './components/SubsidyPreview.vue'
 import MonthTabs from './components/MonthTabs.vue'
 import { parseExcel, parseDetailData } from './utils/excelParser.js'
 import { exportToExcel } from './utils/excelExporter.js'
-import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival, parseTime } from './utils/overtimeCalculator.js'
+import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival } from './utils/overtimeCalculator.js'
 import { getRemainingWorkdays, getTotalWorkdaysInMonth, getWorkdaysInMonth, parseDate } from './utils/workdayCalculator.js'
 import { detectMonths, formatMonthName } from './utils/monthDetector.js'
 import { formatDate } from './utils/holidays.js'
@@ -258,6 +293,26 @@ const handleFileUploaded = async (file) => {
     
     rawRecords.value = mergedRecords
 
+    // 导入覆盖：Excel 中出现的日期以 Excel 数据为准，清除这些日期原有的自定义/排除配置
+    const importedDateSet = new Set()
+    newRecords.forEach((record) => {
+      const date = parseDate(record.date)
+      if (date) {
+        importedDateSet.add(formatDate(date))
+      }
+    })
+    if (importedDateSet.size > 0) {
+      customConfig.value = {
+        ...customConfig.value,
+        customClockRecords: (customConfig.value.customClockRecords || []).filter(
+          (record) => !importedDateSet.has(record.date)
+        ),
+        excludedClockRecords: (customConfig.value.excludedClockRecords || []).filter(
+          (date) => !importedDateSet.has(date)
+        )
+      }
+    }
+
     // 处理记录并计算统计
     calculateAllMonthsStatistics(mergedRecords)
   } catch (error) {
@@ -266,51 +321,12 @@ const handleFileUploaded = async (file) => {
   }
 }
 
-// 合并同日打卡记录：保留最早上班、最晚下班
-const mergeRecordPair = (existing, incoming) => {
-  const merged = {
-    date: existing?.date || incoming?.date,
-    clockIn: existing?.clockIn || incoming?.clockIn || '',
-    clockOut: existing?.clockOut || existing?.time || incoming?.clockOut || incoming?.time || '',
-    // 同一天重复上传时，加班晚到审批只保留较大值，避免重复扣减
-    lateArrivalHours: Math.max(
-      Number(existing?.lateArrivalHours) || 0,
-      Number(incoming?.lateArrivalHours) || 0
-    )
-  }
-
-  const incomingClockIn = incoming?.clockIn || ''
-  const incomingClockOut = incoming?.clockOut || incoming?.time || ''
-  const existingClockIn = existing?.clockIn || ''
-  const existingClockOut = existing?.clockOut || existing?.time || ''
-
-  if (incomingClockIn) {
-    const existingIn = parseTime(existingClockIn)
-    const currentIn = parseTime(incomingClockIn)
-    // 旧缓存里的异常时间（如被截断的“次日00:”）允许被新的有效值覆盖
-    if (!merged.clockIn || (currentIn !== null && (existingIn === null || currentIn < existingIn))) {
-      merged.clockIn = incomingClockIn
-    }
-  }
-
-  if (incomingClockOut) {
-    const existingOut = parseTime(existingClockOut)
-    const currentOut = parseTime(incomingClockOut)
-    if (!merged.clockOut || (currentOut !== null && (existingOut === null || currentOut > existingOut))) {
-      merged.clockOut = incomingClockOut
-    }
-  }
-
-  merged.time = merged.clockOut
-  return merged
-}
-
-// 合并记录并去重
+// 合并导入记录：Excel 中出现的日期直接覆盖浏览器中的旧数据，未出现的日期保持不变
 const mergeRecords = (existingRecords, newRecords) => {
   console.log('🔄 [记录合并] 开始合并记录 - 原有:', existingRecords.length, '新增:', newRecords.length)
   const dateMap = new Map()
 
-  const upsertRecord = (record) => {
+  const upsertRecord = (record, overwrite) => {
     const date = parseDate(record.date)
     if (!date) {
       console.warn('⚠️ [记录合并] 无法解析日期:', record.date)
@@ -325,16 +341,15 @@ const mergeRecords = (existingRecords, newRecords) => {
       clockOut: record.clockOut || record.time || ''
     }
 
-    if (!dateMap.has(dateStr)) {
+    if (!dateMap.has(dateStr) || overwrite) {
       dateMap.set(dateStr, normalized)
-    } else {
-      dateMap.set(dateStr, mergeRecordPair(dateMap.get(dateStr), normalized))
     }
     return true
   }
 
-  existingRecords.forEach((record) => upsertRecord(record))
-  newRecords.forEach((record) => upsertRecord(record))
+  existingRecords.forEach((record) => upsertRecord(record, false))
+  // 导入数据整体覆盖同一日期的旧记录
+  newRecords.forEach((record) => upsertRecord(record, true))
 
   const result = Array.from(dateMap.values())
   result.sort((a, b) => {
@@ -549,42 +564,104 @@ const exportRecords = () => {
   }
 }
 
-// 清除缓存数据
-const clearCache = () => {
-  if (confirm('确定要清除所有缓存数据吗？这将清除统计数据、自定义配置等，但不会清除主题设置。')) {
-    // 清除统计数据
-    localStorage.removeItem('statistics')
-    localStorage.removeItem('customConfig')
-    
-    // 保存当前月份，以便清除后仍然显示当月tab
-    const today = new Date()
-    const currentYear = today.getFullYear()
-    const currentMonth = today.getMonth() + 1
-    
-    // 重置数据
-    rawRecords.value = []
-    processedRecords.value = []
-    customConfig.value = {
-      customWorkdays: [],
-      excludedWorkdays: [],
-      customNonWorkdays: [],
-      excludedClockRecords: [],
-      customClockRecords: [],
-      dutyWeekStarts: [],
-      dutyRules: null
-    }
-    
-    // 重新初始化当前月份的统计数据，确保页面有内容显示
-    monthsData.value = [{ 
-      year: currentYear, 
-      month: currentMonth, 
-      stats: calculateMonthStatistics(currentYear, currentMonth) 
-    }]
-    activeMonth.value = { year: currentYear, month: currentMonth }
-    
-    console.log('✅ [缓存清除] 已清除所有缓存数据')
-    alert('缓存数据已清除')
+// 删除打卡记录弹窗状态
+const showDeleteModal = ref(false)
+const deleteStartDate = ref('')
+const deleteEndDate = ref('')
+const deleteError = ref('')
+
+// 打开删除弹窗，默认范围为今天（最小 1 天，可按需调整）
+const openDeleteModal = () => {
+  const todayStr = formatDate(new Date())
+  deleteStartDate.value = todayStr
+  deleteEndDate.value = todayStr
+  deleteError.value = ''
+  showDeleteModal.value = true
+}
+
+const closeDeleteModal = () => {
+  showDeleteModal.value = false
+  deleteError.value = ''
+}
+
+// 判断 YYYY-MM-DD 日期是否在闭区间内
+const isDateInRange = (dateStr, start, end) => dateStr >= start && dateStr <= end
+
+// 重新计算所有已加载月份的统计，并保证当前月份存在
+const recalculateMonthsStatistics = () => {
+  monthsData.value = monthsData.value.map((monthData) => ({
+    ...monthData,
+    stats: calculateMonthStatistics(monthData.year, monthData.month)
+  }))
+
+  if (!activeMonth.value) {
+    return
   }
+
+  const exists = monthsData.value.some(
+    (monthData) => monthData.year === activeMonth.value.year && monthData.month === activeMonth.value.month
+  )
+  if (!exists) {
+    monthsData.value.push({
+      year: activeMonth.value.year,
+      month: activeMonth.value.month,
+      stats: calculateMonthStatistics(activeMonth.value.year, activeMonth.value.month)
+    })
+    monthsData.value.sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month))
+  }
+}
+
+/**
+ * 删除日期范围内的打卡记录：同时移除导入记录、自定义记录和排除设置
+ * 删除后重新计算统计；重新导入包含这些日期的 Excel 可恢复
+ */
+const deleteRecordsInRange = (start, end) => {
+  rawRecords.value = rawRecords.value.filter((record) => {
+    const date = parseDate(record.date)
+    // 无法解析日期的记录保留，避免误删
+    return !date || !isDateInRange(formatDate(date), start, end)
+  })
+
+  customConfig.value = {
+    ...customConfig.value,
+    customClockRecords: (customConfig.value.customClockRecords || []).filter(
+      (record) => !isDateInRange(record.date, start, end)
+    ),
+    excludedClockRecords: (customConfig.value.excludedClockRecords || []).filter(
+      (date) => !isDateInRange(date, start, end)
+    )
+  }
+
+  processedRecords.value = processClockRecords(rawRecords.value, customConfig.value)
+  recalculateMonthsStatistics()
+  saveToLocalStorage()
+}
+
+// 弹窗内确认删除（日期范围校验）
+const confirmDeleteRange = () => {
+  const start = deleteStartDate.value
+  const end = deleteEndDate.value
+
+  if (!start || !end) {
+    deleteError.value = '请选择开始日期和结束日期'
+    return
+  }
+
+  if (start > end) {
+    deleteError.value = '开始日期不能晚于结束日期'
+    return
+  }
+
+  deleteRecordsInRange(start, end)
+  closeDeleteModal()
+}
+
+// 处理日历右键删除单日记录（Statistics 已二次确认）
+const handleDeleteRecordsRequest = ({ start, end }) => {
+  if (!start || !end) {
+    return
+  }
+  deleteRecordsInRange(start, end)
 }
 
 // 保存到localStorage
@@ -600,4 +677,168 @@ const saveToLocalStorage = () => {
   }
 }
 </script>
+
+<style scoped>
+.delete-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.delete-modal {
+  background: white;
+  border-radius: 12px;
+  max-width: 460px;
+  width: 90%;
+  max-height: 80vh;
+  overflow: auto;
+  color: #333;
+}
+
+.delete-modal.dark {
+  background: #2a2a2a;
+  color: #e0e0e0;
+}
+
+.delete-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.5rem;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.delete-modal.dark .delete-modal-header {
+  border-bottom-color: #444;
+}
+
+.delete-modal-header h3 {
+  margin: 0;
+}
+
+.delete-modal-close {
+  background: none;
+  border: none;
+  font-size: 2rem;
+  cursor: pointer;
+  color: #666;
+  line-height: 1;
+  padding: 0;
+  width: 30px;
+  height: 30px;
+}
+
+.delete-modal.dark .delete-modal-close {
+  color: #aaa;
+}
+
+.delete-modal-close:hover {
+  color: #333;
+}
+
+.delete-modal.dark .delete-modal-close:hover {
+  color: #e0e0e0;
+}
+
+.delete-modal-body {
+  padding: 1.5rem;
+}
+
+.delete-hint {
+  color: #666;
+  font-size: 0.9rem;
+  margin-bottom: 1.25rem;
+}
+
+.delete-modal.dark .delete-hint {
+  color: #aaa;
+}
+
+.delete-range {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.delete-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-weight: 500;
+}
+
+.delete-range input {
+  padding: 0.65rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 1rem;
+  color: #333;
+  background: white;
+}
+
+.delete-range input.dark {
+  background: #333;
+  border-color: #555;
+  color: #e0e0e0;
+}
+
+.delete-error {
+  margin-top: 0.75rem;
+  color: #e53935;
+  font-size: 0.9rem;
+}
+
+.delete-modal-actions {
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-end;
+  margin-top: 1.5rem;
+}
+
+.btn-secondary {
+  padding: 0.75rem 1.5rem;
+  background: #f5f5f5;
+  color: #333;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 1rem;
+  transition: all 0.2s;
+}
+
+.btn-secondary:hover {
+  background: #e8e8e8;
+  border-color: #ccc;
+}
+
+.btn-secondary.dark {
+  background: #333;
+  color: #e0e0e0;
+  border-color: #555;
+}
+
+.btn-secondary.dark:hover {
+  background: #444;
+  border-color: #666;
+}
+
+.btn-danger {
+  padding: 0.75rem 1.5rem;
+  background: #e53935;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 1rem;
+  transition: background 0.2s;
+}
+
+.btn-danger:hover {
+  background: #c62828;
+}
+</style>
 

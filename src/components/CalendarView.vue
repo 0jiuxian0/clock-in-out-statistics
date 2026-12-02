@@ -18,6 +18,7 @@
         :class="getDayClass(day)"
         :style="getDayStyle(day)"
         @click="handleDayClick(day)"
+        @contextmenu="handleDayContextMenu(day, $event)"
         :title="getDayTooltip(day)"
       >
         <span class="day-number">{{ day ? day.getDate() : '' }}</span>
@@ -53,7 +54,7 @@ const props = defineProps({
   isDarkMode: Boolean
 })
 
-const emit = defineEmits(['date-click', 'month-change'])
+const emit = defineEmits(['date-click', 'date-contextmenu', 'month-change'])
 
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 const currentYear = ref(props.year)
@@ -260,6 +261,25 @@ const handleDayClick = (day) => {
   
   emit('date-click', {
     date: dateStr,
+    dateObj: day
+  })
+}
+
+// 处理日期右键：仅打卡日历支持，交由父组件执行删除
+const handleDayContextMenu = (day, event) => {
+  if (!day || props.mode !== 'clock') {
+    return
+  }
+
+  event.preventDefault()
+
+  const dayMonth = day.getMonth() + 1
+  if (dayMonth !== currentMonth.value) {
+    return
+  }
+
+  emit('date-contextmenu', {
+    date: formatDate(day),
     dateObj: day
   })
 }
