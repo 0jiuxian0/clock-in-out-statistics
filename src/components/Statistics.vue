@@ -593,7 +593,8 @@ const handleCalendarMonthChange = (monthItem) => {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 月份统计卡片纵向单列排列，避免两列时数值被挤压。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
@@ -609,11 +610,6 @@ const handleCalendarMonthChange = (monthItem) => {
 .stat-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-/* 7 项指标按双列排布时，最后一项占满整行，避免右侧留下空格。 */
-.stat-card:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
 }
 
 .stat-card.dark {

@@ -42,35 +42,36 @@ body {
   transition: background-color 0.3s, color 0.3s;
 }
 
-/* 左侧悬浮操作栏：默认收起为展开宽度的一半，悬停或聚焦后展开完整文字。 */
+/* 左侧悬浮操作栏：贴页面顶部，收起时一半嵌入页面左边缘，悬停或聚焦后整体滑出。 */
 .side-bar {
   position: fixed;
-  top: 50%;
-  left: 0.75rem;
+  top: 1.5rem;
+  left: -3.5rem;
   z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  width: 6.5rem;
-  max-height: calc(100vh - 1.5rem);
-  padding: 0.5rem;
+  width: 7rem;
+  max-height: calc(100vh - 3rem);
+  padding: 0.5rem 0 0.5rem 3.5rem;
   overflow-x: hidden;
   overflow-y: auto;
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 1rem;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
-  transform: translateY(-50%);
-  transition: width 0.22s ease, box-shadow 0.22s ease;
+  transition: left 0.22s ease, width 0.22s ease, padding 0.22s ease, box-shadow 0.22s ease;
 }
 
 .side-bar:hover,
-.side-bar:has(:focus-visible) {
+.side-bar:has(:focus-visible),
+.side-bar.peeking {
+  left: 0.75rem;
   width: 13rem;
+  padding: 0.5rem;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
 }
 
-.side-bar-brand,
 .side-action {
   display: flex;
   align-items: center;
@@ -90,15 +91,9 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.side-bar-brand {
-  cursor: default;
-  font-weight: 600;
-}
-
-.side-bar:hover .side-bar-brand,
 .side-bar:hover .side-action,
-.side-bar:has(:focus-visible) .side-bar-brand,
-.side-bar:has(:focus-visible) .side-action {
+.side-bar:has(:focus-visible) .side-action,
+.side-bar.peeking .side-action {
   justify-content: flex-start;
   gap: 0.55rem;
 }
@@ -122,13 +117,14 @@ body {
   line-height: 1;
 }
 
-/* 收起时只显示图标；悬停或键盘聚焦后显示完整文案。 */
+/* 收起时只显示图标；悬停、键盘聚焦或首次进入提示时显示完整文案。 */
 .action-label {
   display: none;
 }
 
 .side-bar:hover .action-label,
-.side-bar:has(:focus-visible) .action-label {
+.side-bar:has(:focus-visible) .action-label,
+.side-bar.peeking .action-label {
   display: inline;
 }
 
@@ -145,10 +141,9 @@ body {
   border-bottom: 1px solid var(--border-color);
 }
 
+/* 左右留白一致，且等于操作栏收起时露出的一半宽度（3.5rem）。 */
 .main-content {
-  max-width: 1560px;
-  margin: 0 auto;
-  padding: 1.5rem 1.5rem 2rem 8rem;
+  padding: 1.5rem 3.5rem 2rem;
 }
 
 .mobile-title {
@@ -159,7 +154,8 @@ body {
   /* 窄屏改为底部横向操作栏，避免挤占日历宽度。 */
   .side-bar,
   .side-bar:hover,
-  .side-bar:has(:focus-visible) {
+  .side-bar:has(:focus-visible),
+  .side-bar.peeking {
     top: auto;
     bottom: 0.6rem;
     left: 50%;
@@ -174,10 +170,6 @@ body {
     border-radius: 1rem;
   }
 
-  .side-bar-brand {
-    display: none;
-  }
-
   .side-bar-actions,
   .side-bar-footer {
     flex-direction: row;
@@ -187,7 +179,8 @@ body {
   }
 
   .side-bar:hover .side-action,
-  .side-bar:has(:focus-visible) .side-action {
+  .side-bar:has(:focus-visible) .side-action,
+  .side-bar.peeking .side-action {
     justify-content: center;
     gap: 0;
   }

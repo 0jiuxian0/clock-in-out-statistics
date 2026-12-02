@@ -1,10 +1,6 @@
 <template>
   <div :class="['app', { 'dark-mode': isDarkMode }]">
-    <nav class="side-bar" aria-label="页面操作">
-      <div class="side-bar-brand">
-        <span class="action-icon" aria-hidden="true">⏱️</span>
-        <span class="action-label">打卡统计计算器</span>
-      </div>
+    <nav class="side-bar" :class="{ 'peeking': isSideBarPeeking }" aria-label="页面操作">
       <div class="side-bar-actions">
         <FileUpload compact :is-dark-mode="isDarkMode" @file-uploaded="handleFileUploaded" />
         <button
@@ -138,7 +134,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import FileUpload from './components/FileUpload.vue'
 import Statistics from './components/Statistics.vue'
 import SubsidyPreview from './components/SubsidyPreview.vue'
@@ -159,6 +155,8 @@ const activeMonth = ref(null) // 当前选中的月份
 const rawRecords = ref([])
 const processedRecords = ref([]) // 处理后的打卡记录
 const isExporting = ref(false) // 图片生成中状态，避免重复点击产生多次下载
+const isSideBarPeeking = ref(true) // 进入页面时先展开操作栏提示入口，3 秒后收起
+let sideBarPeekTimer = null
 
 // 自定义配置数据结构
 const customConfig = ref({
@@ -241,6 +239,11 @@ const currentMonthStats = computed(() => {
 
 // 从localStorage加载数据
 onMounted(() => {
+  // 首次进入页面时短暂展开操作栏，提示操作入口存在；3 秒后自动收起
+  sideBarPeekTimer = setTimeout(() => {
+    isSideBarPeeking.value = false
+  }, 3000)
+
   // 加载主题设置
   const savedTheme = localStorage.getItem('theme')
   if (savedTheme === 'dark') {
@@ -339,6 +342,11 @@ onMounted(() => {
     }))
   activeMonth.value = savedActiveMonth
   saveToLocalStorage()
+})
+
+// 页面卸载时清理操作栏提示计时器
+onUnmounted(() => {
+  clearTimeout(sideBarPeekTimer)
 })
 
 // 切换主题
