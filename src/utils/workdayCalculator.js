@@ -1,4 +1,4 @@
-import { isHoliday, formatDate } from './holidays.js'
+import { getHolidayOverride, formatDate } from './holidays.js'
 
 /**
  * 获取指定月份的所有工作日
@@ -9,60 +9,35 @@ import { isHoliday, formatDate } from './holidays.js'
  */
 export function getWorkdaysInMonth(year, month, customConfig = {}) {
   const workdays = []
-  const firstDay = new Date(year, month - 1, 1)
   const lastDay = new Date(year, month, 0)
-  
-  const customWorkdays = customConfig.customWorkdays || []
-  const excludedWorkdays = customConfig.excludedWorkdays || []
-  const customNonWorkdays = customConfig.customNonWorkdays || []
-  
-  for (let day = 1; day <= lastDay.getDate(); day++) {
-    const date = new Date(year, month - 1, day)
-    const dayOfWeek = date.getDay()
-    const dateStr = formatDate(date)
 
-    if (customNonWorkdays.includes(dateStr)) {
-      continue
-    }
-    
-    // 检查是否是用户自定义的工作日（如调休的周六日）
-    if (customWorkdays.includes(dateStr)) {
+  for (let day = 1; day <= lastDay.getDate(); day++) {
+    const dateStr = formatDate(new Date(year, month - 1, day))
+    // 统计和日历共用当天状态，补班和手动排除的口径保持一致。
+    if (getWorkdayState(dateStr, customConfig) === 'workday') {
       workdays.push(dateStr)
-      continue
-    }
-    
-    // 排除周末（周六=6, 周日=0）
-    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-      // 排除节假日
-      if (!isHoliday(date, [])) {
-        // 排除用户手动排除的工作日
-        if (!excludedWorkdays.includes(dateStr)) {
-          workdays.push(dateStr)
-        }
-      }
     }
   }
-  
+
   return workdays
 }
 
 /**
- * 判断是否为默认工作日（周一至周五且非法定节假日）
+ * 判断是否为默认工作日（优先采用官方调休，否则按周一至周五）
  * @param {Date} date
  * @returns {boolean}
  */
 export function isDefaultWorkday(date) {
+  const override = getHolidayOverride(formatDate(date))
+  if (override) return override === 'makeup-workday'
   const dayOfWeek = date.getDay()
-  if (dayOfWeek === 0 || dayOfWeek === 6) {
-    return false
-  }
-  return !isHoliday(date, [])
+  return dayOfWeek !== 0 && dayOfWeek !== 6
 }
 
 const WORKDAY_STATE_CYCLE = ['workday', 'non-workday', 'excluded']
 
 /**
- * 获取日期当前工作日状态
+ * 获取日期当前工作日状态，已保存的手动设置优先于官方日历。
  * @param {string} dateStr - YYYY-MM-DD
  * @param {Object} customConfig
  * @returns {'workday'|'non-workday'|'excluded'}
@@ -132,19 +107,7 @@ export function applyWorkdayState(dateStr, state, customConfig = {}) {
  * @returns {boolean}
  */
 export function isWorkday(dateStr, customConfig = {}) {
-  if (!dateStr) {
-    return false
-  }
-
-  const date = parseDate(dateStr)
-  if (!date) {
-    return false
-  }
-
-  const year = date.getFullYear()
-  const month = date.getMonth() + 1
-  const workdays = getWorkdaysInMonth(year, month, customConfig)
-  return workdays.includes(dateStr)
+  return Boolean(dateStr) && getWorkdayState(dateStr, customConfig) === 'workday'
 }
 
 /**
@@ -232,7 +195,13 @@ export function parseDate(dateStr) {
     return new Date(year, month - 1, day)
   }
   
-  // 处理标准日期格式
+  // YYYY-MM-DD 表示打卡日而非 UTC 时间点，避免负时区读成前一天。
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const date = new Date(`${dateStr}T00:00:00`)
+    return formatDate(date) === dateStr ? date : null
+  }
+
+  // 保留其他标准日期格式的解析兼容。
   const date = new Date(dateStr)
   if (!isNaN(date.getTime())) {
     return date

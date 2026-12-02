@@ -34,9 +34,8 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { formatDate } from '../utils/holidays.js'
-import { isHoliday } from '../utils/holidays.js'
-import { getWorkdaysInMonth, getWorkdayState, getNextWorkdayState } from '../utils/workdayCalculator.js'
+import { formatDate, getHolidayOverride } from '../utils/holidays.js'
+import { getWorkdayState, getNextWorkdayState } from '../utils/workdayCalculator.js'
 import { calculateHoursForDate } from '../utils/overtimeCalculator.js'
 import { isDutyWeek } from '../utils/weekUtils.js'
 import { isWorkday } from '../utils/workdayCalculator.js'
@@ -209,7 +208,10 @@ const getDayTooltip = (day) => {
       'non-workday': '非工作日',
       excluded: '已排除'
     }
-    return `当前：${stateLabels[state]}，点击切换为${stateLabels[nextState]}`
+    const officialOverride = getHolidayOverride(dateStr)
+    const officialTip = officialOverride === 'holiday' ? '；官方安排：放假' :
+      officialOverride === 'makeup-workday' ? '；官方安排：补班' : ''
+    return `当前：${stateLabels[state]}，点击切换为${stateLabels[nextState]}${officialTip}`
   } else {
     const excludedClockRecords = props.customConfig?.excludedClockRecords || []
     const customClockRecords = props.customConfig?.customClockRecords || []
@@ -312,31 +314,6 @@ const isDateToday = (date) => {
   return date.getFullYear() === today.getFullYear() &&
          date.getMonth() === today.getMonth() &&
          date.getDate() === today.getDate()
-}
-
-// 判断是否是默认工作日
-const isDefaultWorkdayCheck = (date) => {
-  const dayOfWeek = date.getDay()
-  // 排除周末
-  if (dayOfWeek === 0 || dayOfWeek === 6) {
-    return false
-  }
-  // 排除节假日（不传入customExcludedDates，只检查法定节假日）
-  const dateStr = formatDate(date)
-  const HOLIDAYS_2025 = [
-    '2025-01-01',
-    '2025-01-28', '2025-01-29', '2025-01-30', '2025-01-31',
-    '2025-02-01', '2025-02-02', '2025-02-03',
-    '2025-04-04', '2025-04-05', '2025-04-06',
-    '2025-05-01', '2025-05-02', '2025-05-03', '2025-05-04', '2025-05-05',
-    '2025-05-31', '2025-06-01', '2025-06-02',
-    '2025-10-06', '2025-10-07', '2025-10-08',
-    '2025-10-01', '2025-10-02', '2025-10-03', '2025-10-04', '2025-10-05',
-  ]
-  if (HOLIDAYS_2025.includes(dateStr)) {
-    return false
-  }
-  return true
 }
 
 // 判断是否有原始打卡记录

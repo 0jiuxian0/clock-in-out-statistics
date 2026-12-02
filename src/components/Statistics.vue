@@ -13,6 +13,7 @@
           @date-click="handleWorkdayDateClick"
           @month-change="handleCalendarMonthChange"
         />
+        <p class="calendar-section-hint">{{ annualCalendarHint }}</p>
         <p class="calendar-section-hint">点击日期循环切换：工作日（绿）→ 非工作日（灰）→ 已排除（红）</p>
       </div>
 
@@ -183,6 +184,7 @@ import CalendarView from './CalendarView.vue'
 import RuleSettings from './RuleSettings.vue'
 import { getWeeksInMonth } from '../utils/weekUtils.js'
 import { getDutyRules } from '../utils/dutyRules.js'
+import { getAnnualCalendarStatus } from '../utils/holidays.js'
 import { getWorkdayState, getNextWorkdayState, applyWorkdayState } from '../utils/workdayCalculator.js'
 
 const props = defineProps({
@@ -228,6 +230,15 @@ const activeMonthMonth = computed(() => {
   }
   const today = new Date()
   return today.getMonth() + 1
+})
+
+// 年份未覆盖或获取失败时，明确告诉用户统计暂按普通周历计算。
+const annualCalendarHint = computed(() => {
+  const year = activeMonthYear.value
+  const status = getAnnualCalendarStatus(year)
+  if (status === 'ready') return `已应用 ${year} 年官方放假和补班安排，手动设置优先。`
+  if (status === 'loading') return `正在加载 ${year} 年官方日历，暂不可修改工作日设置。`
+  return `未获取到 ${year} 年官方日历，暂按周一至周五为工作日，仍可手动调整。`
 })
 
 const weeksInView = computed(() => {
@@ -376,8 +387,9 @@ const removeCustomClockRecord = (date) => {
   emit('update-custom-config', updated)
 }
 
-// 处理工作日日历点击：工作日 → 非工作日 → 已排除 → 工作日
+// 处理工作日日历点击：等待官方默认值后，再按工作日 → 非工作日 → 已排除循环。
 const handleWorkdayDateClick = ({ date }) => {
+  if (getAnnualCalendarStatus(activeMonthYear.value) === 'loading') return
   const currentState = getWorkdayState(date, props.customConfig)
   const nextState = getNextWorkdayState(currentState)
   emit('update-custom-config', applyWorkdayState(date, nextState, props.customConfig))

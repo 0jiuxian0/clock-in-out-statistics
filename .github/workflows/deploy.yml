@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [ main ]
+    # 年度日历由页面直接读取，单独更新数据不必重建站点。
+    paths-ignore:
+      - 'public/workday-calendars/**'
 
 permissions:
   contents: read
@@ -33,6 +36,8 @@ jobs:
         run: npm ci
       
       - name: Build
+        env:
+          VITE_WORKDAY_CALENDAR_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/public/workday-calendars
         run: npm run build -- --base /clock-in-out-statistics/
       
       - name: Setup Pages

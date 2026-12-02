@@ -134,7 +134,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import FileUpload from './components/FileUpload.vue'
 import Statistics from './components/Statistics.vue'
 import SubsidyPreview from './components/SubsidyPreview.vue'
@@ -146,7 +146,7 @@ import { exportElementAsPng } from './utils/imageExporter.js'
 import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival } from './utils/overtimeCalculator.js'
 import { getRemainingWorkdays, getTotalWorkdaysInMonth, getWorkdaysInMonth, parseDate } from './utils/workdayCalculator.js'
 import { detectMonths, formatMonthName } from './utils/monthDetector.js'
-import { formatDate } from './utils/holidays.js'
+import { formatDate, loadAnnualCalendar } from './utils/holidays.js'
 import { getDutyRules } from './utils/dutyRules.js'
 
 const isDarkMode = ref(false)
@@ -322,7 +322,12 @@ onMounted(() => {
     activeMonth.value = { year: currentYear, month: currentMonth }
   }
 
-  // 读取旧缓存后按当前规则重算一次，确保跨天打卡、加班晚到等改动对已保存数据生效
+  // 读取旧缓存后按当前规则重算，确保规则变更对已保存数据生效。
+  refreshStatistics()
+})
+
+// 官方日历异步到达时也重算已有月份，保留当前选中月份及手动设置。
+const refreshStatistics = () => {
   const savedActiveMonth = activeMonth.value
   processedRecords.value = processClockRecords(rawRecords.value, customConfig.value)
   // 保留缓存里已有的月份（可能含仅自定义记录的月份），再与打卡记录识别出的月份合并
@@ -342,6 +347,22 @@ onMounted(() => {
     }))
   activeMonth.value = savedActiveMonth
   saveToLocalStorage()
+}
+
+// 恢复缓存、导入记录或切换月份时按需加载；年初、年末日历还会显示相邻年份的日期。
+watch([activeMonth, rawRecords], () => {
+  const current = activeMonth.value
+  if (!current) return
+  const years = new Set(monthsData.value.map(({ year }) => year))
+  years.add(current.year)
+  if (current.month === 1) years.add(current.year - 1)
+  if (current.month === 12) years.add(current.year + 1)
+
+  for (const year of years) {
+    loadAnnualCalendar(year).then((loaded) => {
+      if (loaded) refreshStatistics()
+    })
+  }
 })
 
 // 页面卸载时清理操作栏提示计时器
