@@ -9,10 +9,10 @@
         <FileUpload compact :is-dark-mode="isDarkMode" @file-uploaded="handleFileUploaded" />
         <button
           class="side-action export-btn"
-          @click="exportRecords"
+          @click="openExportDialog"
           aria-label="导出打卡记录"
           title="导出打卡记录为Excel"
-          :disabled="!rawRecords || rawRecords.length === 0"
+          :disabled="exportableDates.length === 0"
         >
           <span class="action-icon" aria-hidden="true">📥</span>
           <span class="action-label">导出记录</span>
@@ -125,6 +125,15 @@
         </div>
       </div>
     </div>
+
+    <!-- 导出打卡记录：选择日期范围后导出，文件名带该范围 -->
+    <ExportDialog
+      :visible="showExportDialog"
+      :is-dark-mode="isDarkMode"
+      :available-dates="exportableDates"
+      @close="showExportDialog = false"
+      @confirm="handleExportConfirm"
+    />
   </div>
 </template>
 
@@ -134,7 +143,8 @@ import FileUpload from './components/FileUpload.vue'
 import Statistics from './components/Statistics.vue'
 import SubsidyPreview from './components/SubsidyPreview.vue'
 import MonthTabs from './components/MonthTabs.vue'
-import { parseExcel, parseDetailData } from './utils/excelParser.js'
+import ExportDialog from './components/ExportDialog.vue'
+import { parseExcel, parseDetailSheets } from './utils/excelParser.js'
 import { exportToExcel } from './utils/excelExporter.js'
 import { exportElementAsPng } from './utils/imageExporter.js'
 import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival } from './utils/overtimeCalculator.js'
@@ -174,6 +184,38 @@ const dutyRules = computed(() => getDutyRules(customConfig.value))
 const hasAnyRecords = computed(() => {
   return rawRecords.value.length > 0 ||
     (customConfig.value.customClockRecords || []).length > 0
+})
+
+// 导出范围弹窗是否打开
+const showExportDialog = ref(false)
+
+// 可导出日期（导入记录 + 手动补卡）升序，用于弹窗默认范围和导出按钮禁用状态
+const exportableDates = computed(() => {
+  const dateSet = new Set()
+  const toDateKey = (value) => {
+    const text = String(value || '').trim()
+    // 先匹配 YYYY-MM-DD / YYYY/M/D 前缀，避免 ISO 日期按 UTC 解析导致时区偏移
+    const isoMatch = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
+    if (isoMatch) {
+      return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`
+    }
+    const date = parseDate(text)
+    return date ? formatDate(date) : ''
+  }
+
+  rawRecords.value.forEach((record) => {
+    const dateKey = toDateKey(record.date)
+    if (dateKey) {
+      dateSet.add(dateKey)
+    }
+  })
+  ;(customConfig.value.customClockRecords || []).forEach((record) => {
+    const dateKey = toDateKey(record.date)
+    if (dateKey) {
+      dateSet.add(dateKey)
+    }
+  })
+  return Array.from(dateSet).sort()
 })
 
 function migrateCustomClockRecords(records = []) {
@@ -311,14 +353,30 @@ const toggleTheme = () => {
   }
 }
 
+// 合并日期列表（并集去重），用于把导出文件里的配置并入本机设置
+const mergeDateLists = (localDates, importedDates) => {
+  return Array.from(new Set([...(localDates || []), ...(importedDates || [])])).sort()
+}
+
+// 恢复导出文件附带的记录配置：日期类配置取并集，值班规则仅在本机未设置时恢复，避免覆盖当前设置
+const mergeImportedConfig = (local, imported) => ({
+  ...local,
+  customWorkdays: mergeDateLists(local.customWorkdays, imported.customWorkdays),
+  excludedWorkdays: mergeDateLists(local.excludedWorkdays, imported.excludedWorkdays),
+  customNonWorkdays: mergeDateLists(local.customNonWorkdays, imported.customNonWorkdays),
+  excludedClockRecords: mergeDateLists(local.excludedClockRecords, imported.excludedClockRecords),
+  dutyWeekStarts: mergeDateLists(local.dutyWeekStarts, imported.dutyWeekStarts),
+  dutyRules: local.dutyRules || imported.dutyRules || null
+})
+
 // 处理文件上传
 const handleFileUploaded = async (file) => {
   console.log('📤 [文件上传] 开始处理文件:', file.name)
   try {
-    const { detail } = await parseExcel(file)
-    console.log('📤 [文件上传] Excel解析完成，详情数据行数:', detail ? detail.length : 0)
-    
-    const newRecords = parseDetailData(detail)
+    const { details, config } = await parseExcel(file)
+    console.log('📤 [文件上传] Excel解析完成，详情Sheet数:', details ? details.length : 0)
+
+    const newRecords = parseDetailSheets(details)
     console.log('📤 [文件上传] 解析出下班记录数:', newRecords.length)
     
     // 合并新记录和现有记录，去重处理
@@ -345,6 +403,11 @@ const handleFileUploaded = async (file) => {
           (date) => !importedDateSet.has(date)
         )
       }
+    }
+
+    // 导出文件带「记录配置」时恢复工作日三态、排除日期、值班周与值班规则
+    if (config) {
+      customConfig.value = mergeImportedConfig(customConfig.value, config)
     }
 
     // 处理记录并计算统计
@@ -583,15 +646,25 @@ const updateCustomConfig = (config) => {
   saveToLocalStorage()
 }
 
-// 导出打卡记录
-const exportRecords = () => {
-  if (!rawRecords.value || rawRecords.value.length === 0) {
+// 打开导出范围选择弹窗
+const openExportDialog = () => {
+  if (exportableDates.value.length === 0) {
     alert('没有可导出的打卡记录')
     return
   }
-  
+  showExportDialog.value = true
+}
+
+// 按用户选择的范围导出；文件名与概况页都会带上该范围
+const handleExportConfirm = ({ startDate, endDate }) => {
+  showExportDialog.value = false
   try {
-    exportToExcel(rawRecords.value, '打卡记录')
+    exportToExcel({
+      records: rawRecords.value,
+      customConfig: customConfig.value,
+      startDate,
+      endDate
+    })
   } catch (error) {
     console.error('❌ [导出] 导出失败:', error)
     alert('导出失败: ' + error.message)

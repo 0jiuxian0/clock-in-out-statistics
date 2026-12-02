@@ -2,42 +2,128 @@ import * as XLSX from 'xlsx'
 import { parseTime } from './overtimeCalculator.js'
 
 /**
+ * 判断一个 Sheet 是否是打卡详情表。
+ * 导出文件会按月份拆成多个详情 Sheet，因此不能只读固定下标的 Sheet；
+ * 以表头是否同时包含「日期」和「打卡类型」识别，兼容两种企微模板与本工具导出格式。
+ * @param {Array} rows - Sheet 行数据
+ * @returns {boolean}
+ */
+function looksLikeDetailSheet(rows) {
+  if (!Array.isArray(rows)) {
+    return false
+  }
+  return rows.slice(0, 10).some((row) => {
+    if (!Array.isArray(row)) {
+      return false
+    }
+    const rowText = row.map((cell) => String(cell || '')).join('')
+    return rowText.includes('日期') && (rowText.includes('打卡类型') || rowText.includes('类型'))
+  })
+}
+
+/** 记录配置 Sheet 的「配置项」与 customConfig 字段的对应关系 */
+const CONFIG_FIELD_MAP = {
+  自定义工作日: 'customWorkdays',
+  排除工作日: 'excludedWorkdays',
+  自定义非工作日: 'customNonWorkdays',
+  排除打卡记录: 'excludedClockRecords',
+  值班周起始日: 'dutyWeekStarts'
+}
+
+/**
+ * 解析「记录配置」Sheet。
+ * 日期类配置为逗号分隔的 YYYY-MM-DD；值班规则为 JSON 文本。
+ * @param {Array} rows - 配置 Sheet 行数据
+ * @returns {Object} 可直接并入 customConfig 的配置对象
+ */
+function parseConfigRows(rows) {
+  const config = {}
+  if (!Array.isArray(rows)) {
+    return config
+  }
+
+  const valueMap = new Map()
+  rows.forEach((row) => {
+    if (!Array.isArray(row) || row.length < 2) {
+      return
+    }
+    const key = String(row[0] || '').trim()
+    if (key && key !== '配置项') {
+      valueMap.set(key, row[1])
+    }
+  })
+
+  Object.entries(CONFIG_FIELD_MAP).forEach(([label, field]) => {
+    config[field] = String(valueMap.get(label) || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+  })
+
+  const dutyRulesText = String(valueMap.get('值班规则') || '').trim()
+  if (dutyRulesText) {
+    try {
+      config.dutyRules = JSON.parse(dutyRulesText)
+    } catch (error) {
+      console.warn('⚠️ [Excel解析] 值班规则格式不正确，已忽略:', error.message)
+    }
+  }
+
+  return config
+}
+
+/**
  * 解析Excel文件
  * @param {File} file - Excel文件
- * @returns {Promise<Object>} 包含两个sheet的数据
+ * @returns {Promise<Object>} { overview: 第一个Sheet, details: 所有打卡详情Sheet, config: 记录配置或null }
  */
 export function parseExcel(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    
+
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target.result)
         const workbook = XLSX.read(data, { type: 'array' })
-        
-        // 获取两个sheet
-        const sheetNames = workbook.SheetNames
-        const overviewSheet = workbook.Sheets[sheetNames[0]] // 概况统计
-        const detailSheet = workbook.Sheets[sheetNames[1]] || workbook.Sheets[sheetNames[0]] // 打卡详情
-        
-        const overviewData = XLSX.utils.sheet_to_json(overviewSheet, { header: 1 })
-        const detailData = XLSX.utils.sheet_to_json(detailSheet, { header: 1 })
-        
+
+        const sheets = workbook.SheetNames.map((name) => ({
+          name,
+          rows: XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1 })
+        }))
+        // 按内容识别详情 Sheet，支持按月份拆分导出以及企微原始文件
+        const details = sheets.filter(({ rows }) => looksLikeDetailSheet(rows)).map(({ rows }) => rows)
+        if (details.length === 0) {
+          reject(new Error('Excel中未找到打卡详情数据'))
+          return
+        }
+
+        const configSheet = sheets.find(({ name }) => name === '记录配置')
         resolve({
-          overview: overviewData,
-          detail: detailData
+          overview: sheets[0]?.rows || [],
+          details,
+          config: configSheet ? parseConfigRows(configSheet.rows) : null
         })
       } catch (error) {
         reject(new Error('Excel文件解析失败: ' + error.message))
       }
     }
-    
+
     reader.onerror = () => {
       reject(new Error('文件读取失败'))
     }
-    
+
     reader.readAsArrayBuffer(file)
   })
+}
+
+/**
+ * 解析所有打卡详情 Sheet 并合并为记录列表。
+ * 不同月份分表不会产生重复日期；若同一日期出现在多张表，交由 App 的 mergeRecords 去重。
+ * @param {Array<Array>} detailSheets - 各详情 Sheet 的行数据
+ * @returns {Array} 打卡记录
+ */
+export function parseDetailSheets(detailSheets = []) {
+  return detailSheets.flatMap((rows) => parseDetailData(rows))
 }
 
 /**
@@ -202,6 +288,8 @@ export function parseDetailData(detailData) {
   const dateMap = new Map()
   // 每日「加班晚到」审批：date -> Map<审批原文, 小时数>，同一天上下班两行的重复审批只计一次
   const lateArrivalMap = new Map()
+  // 每日「假勤申请」原文：date -> Set<原文>，保留年假/事假/病假等全部类型，供导出原样写回
+  const leaveTextMap = new Map()
   let processedCount = 0
   let skippedCount = 0
 
@@ -238,6 +326,21 @@ export function parseDetailData(detailData) {
     entries.forEach(({ text, hours }) => {
       dayEntries.set(text, hours)
     })
+  }
+
+  /**
+   * 保存当天「假勤申请」原文。
+   * 上下班两行通常写的是同一条审批，按原文去重，避免导出后重复。
+   */
+  const collectLeaveText = (date, leaveText) => {
+    if (!leaveText) {
+      return
+    }
+    const dateKey = String(date)
+    if (!leaveTextMap.has(dateKey)) {
+      leaveTextMap.set(dateKey, new Set())
+    }
+    leaveTextMap.get(dateKey).add(leaveText)
   }
 
   const upsertDailyRecord = (date, patch) => {
@@ -294,6 +397,7 @@ export function parseDetailData(detailData) {
 
     if (leaveText) {
       collectLateArrival(date, leaveText)
+      collectLeaveText(date, leaveText)
     }
 
     const isClockIn = type.includes('上班') || type === '上班'
@@ -312,13 +416,17 @@ export function parseDetailData(detailData) {
 
   // 汇总每日「加班晚到」审批小时数；仅用于月合计扣减，不影响当天毛加班时长
   const records = Array.from(dateMap.values()).map((record) => {
-    const dayEntries = lateArrivalMap.get(String(record.date))
+    const dateKey = String(record.date)
+    const dayEntries = lateArrivalMap.get(dateKey)
     const lateArrivalHours = dayEntries
       ? Array.from(dayEntries.values()).reduce((sum, hours) => sum + hours, 0)
       : 0
+    const dayLeaveTexts = leaveTextMap.get(dateKey)
     return {
       ...record,
-      lateArrivalHours
+      lateArrivalHours,
+      // 保留「假勤申请」全部原文（年假/事假/病假等），导出时原样写回
+      leaveText: dayLeaveTexts ? Array.from(dayLeaveTexts).join('\n') : ''
     }
   })
 
