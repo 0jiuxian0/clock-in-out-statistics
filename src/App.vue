@@ -3,7 +3,8 @@
     <header class="header">
       <h1>打卡统计计算器</h1>
       <div class="header-actions">
-        <button 
+        <FileUpload compact :is-dark-mode="isDarkMode" @file-uploaded="handleFileUploaded" />
+        <button
           class="export-btn" 
           @click="exportRecords"
           :aria-label="'导出打卡记录'"
@@ -37,11 +38,6 @@
     </header>
 
     <main class="main-content">
-      <FileUpload 
-        @file-uploaded="handleFileUploaded"
-        :isDarkMode="isDarkMode"
-      />
-
       <div v-if="activeMonth" class="statistics-container">
         <MonthTabs
           :months="monthsData && monthsData.length > 0 
@@ -63,15 +59,20 @@
             @delete-records="handleDeleteRecordsRequest"
             @month-change="handleMonthChange"
             :isDarkMode="isDarkMode"
-          />
-          
-          <SubsidyPreview
-            :totalOvertime="currentMonthStats.netOvertime"
-            :lateArrivalHours="currentMonthStats.lateArrivalHours"
-            :grossOvertime="currentMonthStats.totalOvertime"
-            :duty-rules="dutyRules"
-            :isDarkMode="isDarkMode"
-          />
+          >
+            <template v-if="!rawRecords.length && !processedRecords.length" #import-guide>
+              <FileUpload :is-dark-mode="isDarkMode" @file-uploaded="handleFileUploaded" />
+            </template>
+            <template #subsidy>
+              <SubsidyPreview
+                :totalOvertime="currentMonthStats.netOvertime"
+                :lateArrivalHours="currentMonthStats.lateArrivalHours"
+                :grossOvertime="currentMonthStats.totalOvertime"
+                :duty-rules="dutyRules"
+                :isDarkMode="isDarkMode"
+              />
+            </template>
+          </Statistics>
         </div>
       </div>
     </main>

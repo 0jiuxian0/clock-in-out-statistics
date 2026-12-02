@@ -561,7 +561,8 @@ const getDayStyle = (day) => {
 }
 
 .calendar-day {
-  aspect-ratio: 1;
+  /* 为上下班时间留出高度，同时让两张日历的六行日期对齐。 */
+  height: 3.25rem;
   min-width: 0;
   border: 1px solid #e0e0e0;
   border-radius: 6px;
@@ -760,20 +761,17 @@ const getDayStyle = (day) => {
 }
 
 @media (max-width: 768px) {
-  .calendar-view {
-    padding: 1rem;
+  .calendar-days,
+  .calendar-weekdays {
+    gap: 0.25rem;
   }
-  
-  .calendar-day {
-    padding: 0.15rem;
-  }
-  
+
   .day-number {
     font-size: 0.8rem;
   }
-  
+
   .day-badge {
-    font-size: 0.65rem;
+    padding-inline: 0;
   }
 }
 </style>

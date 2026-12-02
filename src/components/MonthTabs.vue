@@ -1,23 +1,25 @@
 <template>
-  <div class="month-tabs">
-    <div class="tabs-container" :class="{ 'dark': isDarkMode }">
+  <nav class="month-tabs" aria-label="选择统计月份">
+    <div ref="tabsContainer" class="tabs-container">
       <button
-        v-for="monthItem in months"
+        v-for="monthItem in visibleMonths"
         :key="`${monthItem.year}-${monthItem.month}`"
         class="tab-button"
         :class="{ 
           'active': isActive(monthItem),
           'dark': isDarkMode
         }"
+        :aria-current="isActive(monthItem) ? 'true' : undefined"
         @click="$emit('month-change', monthItem)"
       >
         {{ formatMonthName(monthItem.year, monthItem.month) }}
       </button>
     </div>
-  </div>
+  </nav>
 </template>
 
 <script setup>
+import { computed, ref, watch } from 'vue'
 import { formatMonthName } from '../utils/monthDetector.js'
 
 const props = defineProps({
@@ -33,27 +35,47 @@ const isActive = (monthItem) => {
          props.activeMonth.year === monthItem.year && 
          props.activeMonth.month === monthItem.month
 }
+
+// 通过日历箭头切到未导入的月份时，月份栏也显示并选中该月。
+const visibleMonths = computed(() => {
+  if (!props.activeMonth || props.months.some(isActive)) return props.months
+  return [...props.months, props.activeMonth].sort((a, b) => a.year - b.year || a.month - b.month)
+})
+
+const tabsContainer = ref(null)
+
+// 月份较多时只滚动标签栏，让选中项可见并保留页面滚动位置。
+watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => {
+  const currentTab = container?.querySelector('[aria-current="true"]')
+  if (!currentTab) return
+
+  const tab = currentTab.getBoundingClientRect()
+  const area = container.getBoundingClientRect()
+  if (tab.left < area.left) container.scrollLeft += tab.left - area.left
+  if (tab.right > area.right) container.scrollLeft += tab.right - area.right
+}, { flush: 'post' })
 </script>
 
 <style scoped>
 .month-tabs {
-  margin-bottom: 2rem;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin-bottom: 1rem;
+  background: var(--bg-color);
 }
 
 .tabs-container {
   display: flex;
   gap: 0.5rem;
-  flex-wrap: wrap;
-  border-bottom: 2px solid #e0e0e0;
-  padding-bottom: 0.5rem;
-}
-
-.tabs-container.dark {
-  border-bottom-color: #444;
+  overflow-x: auto;
+  border-bottom: 2px solid var(--border-color);
+  padding: 0.25rem 0.25rem 0.5rem;
 }
 
 .tab-button {
-  padding: 0.75rem 1.5rem;
+  flex: none;
+  padding: 0.5rem 1rem;
   border: none;
   background: transparent;
   color: #666;
@@ -106,7 +128,6 @@ const isActive = (monthItem) => {
 
 @media (max-width: 768px) {
   .tab-button {
-    padding: 0.5rem 1rem;
     font-size: 0.9rem;
   }
 }

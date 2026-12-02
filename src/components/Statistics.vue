@@ -1,60 +1,37 @@
 <template>
   <div class="statistics">
-    <div class="section-header">
-      <h2>{{ monthName || '统计信息' }}</h2>
-    </div>
-
-    <div class="stats-grid">
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">总工作日数</div>
-        <div class="stat-value">{{ statistics.totalWorkdays }} 天</div>
+    <!-- 日历视图 -->
+    <div class="calendars-container">
+      <div class="calendar-section" :class="{ 'dark': isDarkMode }">
+        <h3 class="calendar-section-title">工作日设置</h3>
+        <CalendarView
+          :year="activeMonthYear"
+          :month="activeMonthMonth"
+          mode="workday"
+          :custom-config="customConfig"
+          :is-dark-mode="isDarkMode"
+          @date-click="handleWorkdayDateClick"
+          @month-change="handleCalendarMonthChange"
+        />
+        <p class="calendar-section-hint">点击日期循环切换：工作日（绿）→ 非工作日（灰）→ 已排除（红）</p>
       </div>
 
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">已过去工作日</div>
-        <div class="stat-value">{{ statistics.pastWorkdays }} 天</div>
-      </div>
-
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">实际上班天数</div>
-        <div class="stat-value highlight">{{ statistics.actualWorkedDays }} 天</div>
-        <div class="stat-hint">（有打卡记录的天数）</div>
-      </div>
-
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">{{ monthName ? '剩余工作日' : '本月剩余工作日' }}</div>
-        <div class="stat-value">{{ statistics.remainingWorkdays }} 天</div>
-      </div>
-
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">{{ monthName ? '已加班时长' : '本月已加班时长' }}</div>
-        <div class="stat-value highlight">{{ netOvertime.toFixed(1) }} 小时</div>
-        <div v-if="lateArrivalHours > 0" class="stat-hint">
-          毛值 {{ statistics.totalOvertime.toFixed(1) }} 小时，晚到扣减 {{ lateArrivalHours.toFixed(1) }} 小时
-        </div>
-      </div>
-
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">距离{{ dutyRules.subsidyMinHours }}小时还差</div>
-        <div class="stat-value" :class="{ 'warning': statistics.remainingHours > 0 }">
-          {{ statistics.remainingHours.toFixed(1) }} 小时
-        </div>
-      </div>
-
-      <div class="stat-card" :class="{ 'dark': isDarkMode }">
-        <div class="stat-label">平均每天需加班</div>
-        <div class="stat-value" :class="{ 'warning': statistics.avgHoursPerDay > 0 }">
-          {{ statistics.avgHoursPerDay.toFixed(2) }} 小时/天
-        </div>
+      <div class="calendar-section" :class="{ 'dark': isDarkMode }">
+        <h3 class="calendar-section-title">打卡记录设置</h3>
+        <CalendarView
+          :year="activeMonthYear"
+          :month="activeMonthMonth"
+          mode="clock"
+          :custom-config="customConfig"
+          :processed-records="processedRecords"
+          :is-dark-mode="isDarkMode"
+          @date-click="handleClockDateClick"
+          @date-contextmenu="handleClockDateContextMenu"
+          @month-change="handleCalendarMonthChange"
+        />
+        <p class="calendar-section-hint">点击日期添加/排除打卡记录，右键删除当天记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）。「加班晚到」按 Excel 假勤申请逐日记录，只在月合计扣减，不改变当天毛时长。</p>
       </div>
     </div>
-
-    <!-- 值班规则配置 -->
-    <RuleSettings
-      :custom-config="customConfig"
-      :is-dark-mode="isDarkMode"
-      @update-custom-config="(config) => emit('update-custom-config', config)"
-    />
 
     <!-- 值班周设置 -->
     <div class="duty-week-section" :class="{ 'dark': isDarkMode }">
@@ -79,38 +56,69 @@
       </div>
     </div>
 
-    <!-- 日历视图 -->
-    <div class="calendars-container">
-      <div class="calendar-section" :class="{ 'dark': isDarkMode }">
-        <h3 class="calendar-section-title">工作日设置</h3>
-        <p class="calendar-section-hint">点击日期循环切换：工作日（绿）→ 非工作日（灰）→ 已排除（红）</p>
-        <CalendarView
-          :year="activeMonthYear"
-          :month="activeMonthMonth"
-          mode="workday"
-          :custom-config="customConfig"
-          :is-dark-mode="isDarkMode"
-          @date-click="handleWorkdayDateClick"
-          @month-change="handleCalendarMonthChange"
-        />
+    <!-- 月统计与补贴使用同一选中月份，空状态导入入口放在概览标题下方 -->
+    <section class="month-overview">
+      <div class="section-header">
+        <h2>{{ monthName || '统计信息' }}</h2>
       </div>
+      <slot name="import-guide" />
+      <div class="overview-grid">
+        <div>
+          <div class="stats-grid">
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">总工作日数</div>
+              <div class="stat-value">{{ statistics.totalWorkdays }} 天</div>
+            </div>
 
-      <div class="calendar-section" :class="{ 'dark': isDarkMode }">
-        <h3 class="calendar-section-title">打卡记录设置</h3>
-        <p class="calendar-section-hint">点击日期添加/排除打卡记录，右键删除当天记录（蓝色=导入记录且未达有效门槛，⭐虚线边框=自定义记录，灰色=无记录，橙色边框=值班周，红色边框=工作日已排除不计时长，红色深浅=值班时长热力图）。「加班晚到」按 Excel 假勤申请逐日记录，只在月合计扣减，不改变当天毛时长。</p>
-        <CalendarView
-          :year="activeMonthYear"
-          :month="activeMonthMonth"
-          mode="clock"
-          :custom-config="customConfig"
-          :processed-records="processedRecords"
-          :is-dark-mode="isDarkMode"
-          @date-click="handleClockDateClick"
-          @date-contextmenu="handleClockDateContextMenu"
-          @month-change="handleCalendarMonthChange"
-        />
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">已过去工作日</div>
+              <div class="stat-value">{{ statistics.pastWorkdays }} 天</div>
+            </div>
+
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">实际上班天数</div>
+              <div class="stat-value highlight">{{ statistics.actualWorkedDays }} 天</div>
+              <div class="stat-hint">（有打卡记录的天数）</div>
+            </div>
+
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">{{ monthName ? '剩余工作日' : '本月剩余工作日' }}</div>
+              <div class="stat-value">{{ statistics.remainingWorkdays }} 天</div>
+            </div>
+
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">{{ monthName ? '已加班时长' : '本月已加班时长' }}</div>
+              <div class="stat-value highlight">{{ netOvertime.toFixed(1) }} 小时</div>
+              <div v-if="lateArrivalHours > 0" class="stat-hint">
+                毛值 {{ statistics.totalOvertime.toFixed(1) }} 小时，晚到扣减 {{ lateArrivalHours.toFixed(1) }} 小时
+              </div>
+            </div>
+
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">距离{{ dutyRules.subsidyMinHours }}小时还差</div>
+              <div class="stat-value" :class="{ 'warning': statistics.remainingHours > 0 }">
+                {{ statistics.remainingHours.toFixed(1) }} 小时
+              </div>
+            </div>
+
+            <div class="stat-card" :class="{ 'dark': isDarkMode }">
+              <div class="stat-label">平均每天需加班</div>
+              <div class="stat-value" :class="{ 'warning': statistics.avgHoursPerDay > 0 }">
+                {{ statistics.avgHoursPerDay.toFixed(2) }} 小时/天
+              </div>
+            </div>
+          </div>
+        </div>
+        <slot name="subsidy" />
       </div>
-    </div>
+    </section>
+
+    <!-- 值班规则配置 -->
+    <RuleSettings
+      :custom-config="customConfig"
+      :is-dark-mode="isDarkMode"
+      @update-custom-config="(config) => emit('update-custom-config', config)"
+    />
 
     <!-- 打卡记录输入模态框 -->
     <div v-if="showClockInputModal" class="modal-overlay" @click="closeClockInputModal">
@@ -456,16 +464,11 @@ const handleCalendarMonthChange = (monthItem) => {
 }
 
 .duty-week-section {
-  background: white;
-  border: 1px solid #e0e0e0;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 1.5rem;
-  margin-top: 2rem;
-}
-
-.duty-week-section.dark {
-  background: #2a2a2a;
-  border-color: #444;
+  padding: 1rem;
+  margin-top: 1rem;
 }
 
 .duty-week-list {
@@ -505,46 +508,48 @@ const handleCalendarMonthChange = (monthItem) => {
 
 .calendars-container {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
-  gap: 2rem;
-  margin-top: 2rem;
-  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
 }
 
 .calendar-section {
-  background: white;
-  border: 1px solid #e0e0e0;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 1.5rem;
+  padding: 1rem;
   min-width: 0;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.calendar-section.dark {
-  background: #2a2a2a;
-  border-color: #444;
 }
 
 .calendar-section-title {
   font-size: 1.2rem;
   font-weight: 600;
   margin: 0 0 0.5rem 0;
-  color: #333;
-}
-
-.calendar-section.dark .calendar-section-title {
-  color: #e0e0e0;
+  color: var(--text-color);
 }
 
 .calendar-section-hint {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   color: #666;
-  margin: 0 0 1rem 0;
+  margin: 0 0 0.75rem;
 }
 
-.calendar-section.dark .calendar-section-hint {
+.calendar-section .calendar-section-hint {
+  margin: 0.75rem 0 0;
+}
+
+.dark .calendar-section-hint {
   color: #aaa;
+}
+
+.month-overview {
+  margin-top: 1.5rem;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+  align-items: start;
+  gap: 1rem;
 }
 
 .section-header {
@@ -587,15 +592,15 @@ const handleCalendarMonthChange = (monthItem) => {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
 }
 
 .stat-card {
   background: white;
   border: 1px solid #e0e0e0;
   border-radius: 8px;
-  padding: 1.5rem;
+  padding: 0.875rem;
   text-align: center;
   transition: transform 0.2s, box-shadow 0.2s;
 }
@@ -603,6 +608,11 @@ const handleCalendarMonthChange = (monthItem) => {
 .stat-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+/* 7 项指标按双列排布时，最后一项占满整行，避免右侧留下空格。 */
+.stat-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .stat-card.dark {
@@ -621,9 +631,10 @@ const handleCalendarMonthChange = (monthItem) => {
 }
 
 .stat-value {
-  font-size: 1.8rem;
+  font-size: 1.5rem;
   font-weight: bold;
-  color: #333;
+  color: var(--text-color);
+  overflow-wrap: anywhere;
 }
 
 .stat-card.dark .stat-value {
@@ -1091,17 +1102,23 @@ const handleCalendarMonthChange = (monthItem) => {
 }
 
 @media (max-width: 768px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
+  .calendars-container,
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  
-  .calendars-container {
-    grid-template-columns: 1fr;
-    gap: 1.5rem;
-  }
-  
+
   .calendar-section {
-    padding: 1rem;
+    padding: 0.625rem;
+  }
+
+  /* 窄屏两列统计卡片变窄，收小数值字号避免“小时/天”断行。 */
+  .stat-value {
+    font-size: 1.15rem;
+  }
+
+  /* 值班周标签在窄屏改为两列，避免周次文字被压缩换行。 */
+  .duty-week-item {
+    flex: 1 1 calc(50% - 0.5rem);
   }
 }
 </style>

@@ -49,6 +49,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
@@ -66,8 +68,10 @@ body {
   display: flex;
   gap: 0.75rem;
   align-items: center;
+  flex-wrap: wrap;
 }
 
+.import-btn,
 .export-btn,
 .delete-records-btn {
   background: rgba(255, 255, 255, 0.2);
@@ -83,6 +87,8 @@ body {
   gap: 0.25rem;
 }
 
+.import-btn:hover,
+.dragover .import-btn,
 .export-btn:hover:not(:disabled),
 .delete-records-btn:hover {
   background: rgba(255, 255, 255, 0.3);
@@ -132,8 +138,10 @@ body {
     gap: 0.5rem;
   }
 
+  .import-btn,
+  .export-btn,
   .delete-records-btn {
-    padding: 0.4rem 0.75rem;
+    padding: 0.4rem 0.5rem;
     font-size: 0.85rem;
   }
 
