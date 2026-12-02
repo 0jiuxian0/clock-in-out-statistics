@@ -13,6 +13,16 @@
           📥 导出记录
         </button>
         <button
+          id="export-image-btn"
+          class="export-btn"
+          @click="exportImage"
+          :aria-label="'导出页面图片'"
+          :title="hasAnyRecords ? '将当前页面导出为图片' : '请先上传或录入打卡记录'"
+          :disabled="isExporting || !hasAnyRecords"
+        >
+          {{ isExporting ? '生成中…' : '📷 导出图片' }}
+        </button>
+        <button
           class="delete-records-btn"
           @click="openDeleteModal"
           aria-label="删除打卡记录"
@@ -110,6 +120,7 @@ import SubsidyPreview from './components/SubsidyPreview.vue'
 import MonthTabs from './components/MonthTabs.vue'
 import { parseExcel, parseDetailData } from './utils/excelParser.js'
 import { exportToExcel } from './utils/excelExporter.js'
+import { exportElementAsPng } from './utils/imageExporter.js'
 import { processClockRecords, calculateTotalOvertime, calculateTotalLateArrival } from './utils/overtimeCalculator.js'
 import { getRemainingWorkdays, getTotalWorkdaysInMonth, getWorkdaysInMonth, parseDate } from './utils/workdayCalculator.js'
 import { detectMonths, formatMonthName } from './utils/monthDetector.js'
@@ -121,6 +132,7 @@ const monthsData = ref([]) // 存储所有月份的数据
 const activeMonth = ref(null) // 当前选中的月份
 const rawRecords = ref([])
 const processedRecords = ref([]) // 处理后的打卡记录
+const isExporting = ref(false) // 图片生成中状态，避免重复点击产生多次下载
 
 // 自定义配置数据结构
 const customConfig = ref({
@@ -141,6 +153,12 @@ const customConfig = ref({
 })
 
 const dutyRules = computed(() => getDutyRules(customConfig.value))
+
+// 是否有可导出的打卡数据（导入记录或手动补录记录），无数据时禁用图片导出
+const hasAnyRecords = computed(() => {
+  return rawRecords.value.length > 0 ||
+    (customConfig.value.customClockRecords || []).length > 0
+})
 
 function migrateCustomClockRecords(records = []) {
   return records.map((record) => ({
@@ -608,6 +626,47 @@ const recalculateMonthsStatistics = () => {
       stats: calculateMonthStatistics(activeMonth.value.year, activeMonth.value.month)
     })
     monthsData.value.sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month))
+  }
+}
+
+/**
+ * 将当前页面完整截取为 PNG 图片并下载，文件名包含当前选中月份和导出日期。
+ * 生成期间按钮进入禁用态，避免重复点击产生多次下载。
+ */
+const exportImage = async () => {
+  if (isExporting.value || !hasAnyRecords.value) return
+
+  isExporting.value = true
+  try {
+    const element = document.querySelector('.app')
+    const today = new Date()
+    const dateStr = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
+    const monthPart = activeMonth.value
+      ? `${activeMonth.value.year}年${activeMonth.value.month}月`
+      : ''
+    const filename = monthPart
+      ? `打卡统计_${monthPart}_${dateStr}`
+      : `打卡统计_${dateStr}`
+
+    await exportElementAsPng(element, {
+      filename,
+      // 跟随当前主题，深色模式使用深色背景，避免导出图片出现透明底
+      backgroundColor: isDarkMode.value ? '#1a1a1a' : '#ffffff',
+      // 截图范围包含顶部按钮，克隆文档中恢复按钮文案，避免图片里出现「生成中…」
+      onClone: (clonedDocument) => {
+        const button = clonedDocument.getElementById('export-image-btn')
+        if (button) {
+          button.textContent = '📷 导出图片'
+          button.disabled = false
+        }
+      }
+    })
+    console.log('✅ [图片导出] 导出完成:', filename)
+  } catch (error) {
+    console.error('❌ [图片导出] 导出失败:', error)
+    alert('导出图片失败: ' + error.message)
+  } finally {
+    isExporting.value = false
   }
 }
 
