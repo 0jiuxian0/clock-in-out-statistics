@@ -561,8 +561,8 @@ const getDayStyle = (day) => {
 }
 
 .calendar-day {
-  /* 为上下班时间留出高度，同时让两张日历的六行日期对齐。 */
-  height: 4rem;
+  /* 格高随列宽变化，两张日历都保持七列正方形。 */
+  aspect-ratio: 1;
   min-width: 0;
   border: 1px solid #e0e0e0;
   border-radius: 6px;
@@ -782,17 +782,20 @@ const getDayStyle = (day) => {
     gap: 0.25rem;
   }
 
-  /* 窄屏沿用较小格高，保证七列在手机上完整显示。 */
   .calendar-day {
-    height: 3.25rem;
+    padding: 0.0625rem;
   }
 
   .day-number {
     font-size: 0.8rem;
   }
 
+  /* 手机上的正方形日期格也要容纳上下班两行时间。 */
   .day-badge {
-    padding-inline: 0;
+    font-size: clamp(0.45rem, 2.15vw, 0.65rem);
+    line-height: 1.1;
+    margin-top: 0.1rem;
+    padding: 0;
   }
 }
 </style>

@@ -56,14 +56,12 @@
       </div>
     </div>
 
-    <!-- 月统计与补贴使用同一选中月份，空状态导入入口放在概览标题下方 -->
+    <!-- 空状态导入入口占整行，月统计和补贴的标题及首张卡片从同一高度开始。 -->
     <section class="month-overview">
-      <div class="section-header">
-        <h2>{{ monthName || '统计信息' }}</h2>
-      </div>
       <slot name="import-guide" />
       <div class="overview-grid">
         <div>
+          <h2 class="month-stats-title">{{ monthName ? `${monthName} 月份统计` : '月份统计' }}</h2>
           <div class="stats-grid">
             <div class="stat-card" :class="{ 'dark': isDarkMode }">
               <div class="stat-label">总工作日数</div>
@@ -553,15 +551,9 @@ const handleCalendarMonthChange = (monthItem) => {
   gap: 1rem;
 }
 
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+/* 与补贴标题采用相同的字号和下边距，使下方两张卡片也对齐。 */
+.month-stats-title {
   margin-bottom: 1.5rem;
-}
-
-.section-header h2 {
-  margin: 0;
   font-size: 1.5rem;
 }
 

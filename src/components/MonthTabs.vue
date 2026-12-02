@@ -142,8 +142,9 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
 }
 
 .tabs-container {
+  --month-tab-gap: 0.5rem;
   display: flex;
-  gap: 0.5rem;
+  gap: var(--month-tab-gap);
   overflow-x: auto;
   border-bottom: 2px solid var(--border-color);
   padding: 0.25rem 0.25rem 0.5rem;
@@ -151,12 +152,13 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
 
 .year-tab {
   flex: none;
-  padding: 0.3rem 0.65rem;
+  min-width: 6.5rem;
+  padding: 0.5rem 1rem;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: #666;
-  font-size: 0.82rem;
+  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
@@ -187,12 +189,15 @@ watch([tabsContainer, visibleMonths, () => props.activeMonth], ([container]) => 
 }
 
 .tab-button {
-  flex: none;
-  padding: 0.5rem 0.7rem;
+  /* 有 12 个月时等分整行，窄屏保留最小点击宽度并支持横向滚动。 */
+  flex: 0 0 max(3.25rem, calc((100% - 11 * var(--month-tab-gap)) / 12));
+  min-height: 2.75rem;
+  padding: 0.5rem 0.25rem;
   border: none;
   background: transparent;
   color: #666;
-  font-size: 0.88rem;
+  font-size: 1rem;
+  white-space: nowrap;
   cursor: pointer;
   border-radius: 6px 6px 0 0;
   transition: all 0.2s;

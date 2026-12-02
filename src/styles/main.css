@@ -37,23 +37,25 @@ body {
 }
 
 .app {
+  --collapsed-sidebar-visible-width: 3.5rem;
   min-height: 100vh;
   background-color: var(--bg-color);
   transition: background-color 0.3s, color 0.3s;
 }
 
-/* 左侧悬浮操作栏：贴页面顶部，收起时一半嵌入页面左边缘，悬停或聚焦后整体滑出。 */
+/* 桌面操作栏在视口左侧垂直居中，收起时从左边缘露出一半。 */
 .side-bar {
   position: fixed;
-  top: 1.5rem;
-  left: -3.5rem;
+  top: 50%;
+  left: calc(-1 * var(--collapsed-sidebar-visible-width));
+  transform: translateY(-50%);
   z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  width: 7rem;
+  width: calc(2 * var(--collapsed-sidebar-visible-width));
   max-height: calc(100vh - 3rem);
-  padding: 0.5rem 0 0.5rem 3.5rem;
+  padding: 0.5rem 0 0.5rem var(--collapsed-sidebar-visible-width);
   overflow-x: hidden;
   overflow-y: auto;
   background: var(--card-bg);
@@ -141,9 +143,9 @@ body {
   border-bottom: 1px solid var(--border-color);
 }
 
-/* 左右留白一致，且等于操作栏收起时露出的一半宽度（3.5rem）。 */
+/* 两侧对称留白，正文与收起的操作栏之间额外留出 0.75rem。 */
 .main-content {
-  padding: 1.5rem 3.5rem 2rem;
+  padding: 1.5rem calc(var(--collapsed-sidebar-visible-width) + 0.75rem) 2rem;
 }
 
 .mobile-title {
